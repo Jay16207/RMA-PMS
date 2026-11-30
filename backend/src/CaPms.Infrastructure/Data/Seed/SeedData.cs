@@ -13,6 +13,8 @@ using CaPms.Domain.Entities.Task;
 using CaPms.Domain.Enums;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CaPms.Infrastructure.Data.Seed;
 
@@ -34,7 +36,7 @@ public static class SeedData
             if (db.Database.GetMigrations().Any())
                 await db.Database.MigrateAsync();
             else
-                await db.Database.EnsureCreatedAsync();
+                await EnsureNpgsqlTablesCreatedAsync(db);
         }
         else if (db.Database.IsRelational())
             await db.Database.EnsureCreatedAsync();
@@ -902,6 +904,27 @@ public static class SeedData
             );
 
             await db.SaveChangesAsync();
+        }
+    }
+
+    public static async Task EnsureNpgsqlTablesCreatedAsync(AppDbContext db)
+    {
+        var creator = db.GetService<IRelationalDatabaseCreator>();
+        if (!await creator.HasTablesAsync())
+        {
+            await creator.CreateTablesAsync();
+            return;
+        }
+
+        // Hangfire creates its own tables before EF Core runs, causing EnsureCreatedAsync/HasTablesAsync
+        // to return true even though CA-PMS tables (firms, users, etc.) do not exist yet.
+        try
+        {
+            _ = await db.Firms.AnyAsync();
+        }
+        catch (Npgsql.PostgresException ex) when (ex.SqlState == "42P01")
+        {
+            await creator.CreateTablesAsync();
         }
     }
 }

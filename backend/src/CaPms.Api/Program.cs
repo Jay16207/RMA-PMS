@@ -306,6 +306,8 @@ if (isPrototypeMode || isMemoryPrototype || autoInitDb || (app.Environment.IsDev
     {
         if (db.Database.GetMigrations().Any())
             await db.Database.MigrateAsync();
+        else if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
+            await SeedData.EnsureNpgsqlTablesCreatedAsync(db);
         else
             await db.Database.EnsureCreatedAsync();
     }
