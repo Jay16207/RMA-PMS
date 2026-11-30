@@ -340,6 +340,34 @@ public class BillingController : ControllerBase
         return Ok(MapDetail(inv));
     }
 
+    [HttpPost("invoices/{id:guid}/cancel")]
+    [RequirePermission(RbacModule.Invoices, RbacAction.Cancel)]
+    [ProducesResponseType(typeof(InvoiceDetailDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CancelInvoice(Guid id, [FromBody] WriteOffOrCancelInvoiceRequestDto req)
+    {
+        var user = await _userManager.GetUserAsync(User);
+        if (user == null) return Unauthorized();
+
+        var inv = await _db.Invoices.Include(i => i.Client).Include(i => i.Preparer).Include(i => i.Approver).Include(i => i.LineItems)
+            .FirstOrDefaultAsync(i => i.Id == id && i.FirmId == user.FirmId);
+        if (inv == null) return NotFound();
+
+        if (inv.PaidAmount > 0m)
+            return BadRequest(new ProblemDetails { Title = "Payments Recorded", Detail = "Cannot cancel an invoice that already has allocated receipts; raise a Credit Note instead.", Status = 400 });
+
+        if (inv.PreparerId == user.Id && inv.Status != InvoiceStatus.Draft)
+            return StatusCode(403, new ProblemDetails { Title = "Maker-Checker Violation", Detail = "Creator cannot cancel an issued invoice.", Status = 403 });
+
+        inv.Status = InvoiceStatus.Cancelled;
+        inv.BalanceAmount = 0m;
+        inv.CancellationReason = req.Reason.Trim();
+        var radar = await _db.CollectionFollowUpItems.FirstOrDefaultAsync(c => c.InvoiceNumber == inv.InvoiceNumber && c.FirmId == user.FirmId);
+        if (radar != null) radar.IsSettled = true;
+
+        await _db.SaveChangesAsync();
+        return Ok(MapDetail(inv));
+    }
+
     [HttpGet("invoices/{id:guid}/pdf")]
     [RequirePermission(RbacModule.Invoices, RbacAction.Export)]
     public async Task<IActionResult> DownloadInvoicePdf(Guid id)
@@ -626,6 +654,107 @@ public class BillingController : ControllerBase
             rec.Id, rec.ReceiptNumber, rec.ClientId, client.Name, rec.ReceiptDate, rec.PaymentMode,
             rec.ReferenceNo, rec.BankName, rec.Amount, rec.AllocatedAmount, rec.UnallocatedAmount,
             rec.IsAdvance, rec.RefundedAmount, rec.Notes, user.FullName, allocDtos));
+    }
+
+    [HttpPost("receipts/{id:guid}/allocate")]
+    [RequirePermission(RbacModule.Receipts, RbacAction.Edit)]
+    [ProducesResponseType(typeof(ReceiptDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AllocateExistingReceipt(Guid id, [FromBody] AllocateReceiptRequestDto req)
+    {
+        var user = await _userManager.GetUserAsync(User);
+        if (user == null) return Unauthorized();
+
+        var rec = await _db.Receipts
+            .Include(r => r.Client)
+            .Include(r => r.RecordedBy)
+            .Include(r => r.Allocations).ThenInclude(a => a.Invoice)
+            .FirstOrDefaultAsync(r => r.Id == id && r.FirmId == user.FirmId);
+        if (rec == null) return NotFound();
+
+        var requestedSum = req.Allocations.Where(a => a.Amount > 0).Sum(a => a.Amount);
+        if (requestedSum <= 0m)
+            return BadRequest(new ProblemDetails { Title = "No Allocation", Detail = "Specify a positive amount to allocate.", Status = 400 });
+
+        if (requestedSum > rec.UnallocatedAmount)
+            return BadRequest(new ProblemDetails { Title = "Over-Allocation Rejected", Detail = $"Requested ₹{requestedSum:N2} exceeds remaining unallocated balance ₹{rec.UnallocatedAmount:N2}.", Status = 400 });
+
+        foreach (var alloc in req.Allocations.Where(a => a.Amount > 0))
+        {
+            var inv = await _db.Invoices.FirstOrDefaultAsync(i => i.Id == alloc.InvoiceId && i.FirmId == user.FirmId && i.ClientId == rec.ClientId);
+            if (inv == null)
+                return BadRequest(new ProblemDetails { Title = "Invalid Invoice", Detail = $"Invoice {alloc.InvoiceId} not found for client.", Status = 400 });
+
+            if (alloc.Amount > inv.BalanceAmount)
+                return BadRequest(new ProblemDetails { Title = "Invoice Over-Allocation Rejected", Detail = $"Cannot allocate ₹{alloc.Amount:N2} to {inv.InvoiceNumber}; balance is ₹{inv.BalanceAmount:N2}.", Status = 400 });
+
+            inv.PaidAmount += alloc.Amount;
+            inv.BalanceAmount -= alloc.Amount;
+            inv.Status = inv.BalanceAmount == 0m ? InvoiceStatus.Paid : InvoiceStatus.PartiallyPaid;
+
+            var radar = await _db.CollectionFollowUpItems.FirstOrDefaultAsync(c => c.InvoiceNumber == inv.InvoiceNumber && c.FirmId == user.FirmId);
+            if (radar != null)
+            {
+                radar.OutstandingAmount = inv.BalanceAmount;
+                radar.IsSettled = inv.BalanceAmount == 0m;
+            }
+
+            rec.AllocatedAmount += alloc.Amount;
+            rec.UnallocatedAmount -= alloc.Amount;
+            _db.ReceiptAllocations.Add(new ReceiptAllocation
+            {
+                ReceiptId = rec.Id,
+                InvoiceId = inv.Id,
+                AllocatedAmount = alloc.Amount,
+                AllocatedById = user.Id
+            });
+        }
+
+        rec.IsAdvance = rec.UnallocatedAmount > 0m && rec.IsAdvance;
+        await _db.SaveChangesAsync();
+
+        await _db.Entry(rec).Collection(r => r.Allocations).Query().Include(a => a.Invoice).LoadAsync();
+
+        var allocDtos = rec.Allocations
+            .Select(a => new ReceiptAllocationDto(a.Id, a.InvoiceId, a.Invoice.InvoiceNumber, a.AllocatedAmount, a.AllocatedAt))
+            .ToList();
+
+        return Ok(new ReceiptDto(
+            rec.Id, rec.ReceiptNumber, rec.ClientId, rec.Client.Name, rec.ReceiptDate, rec.PaymentMode,
+            rec.ReferenceNo, rec.BankName, rec.Amount, rec.AllocatedAmount, rec.UnallocatedAmount,
+            rec.IsAdvance, rec.RefundedAmount, rec.Notes, rec.RecordedBy.FullName, allocDtos));
+    }
+
+    [HttpPost("receipts/{id:guid}/refund")]
+    [RequirePermission(RbacModule.Receipts, RbacAction.Approve)]
+    [ProducesResponseType(typeof(ReceiptDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RefundAdvance(Guid id, [FromBody] RefundReceiptRequestDto req)
+    {
+        var user = await _userManager.GetUserAsync(User);
+        if (user == null) return Unauthorized();
+
+        var rec = await _db.Receipts
+            .Include(r => r.Client)
+            .Include(r => r.RecordedBy)
+            .Include(r => r.Allocations).ThenInclude(a => a.Invoice)
+            .FirstOrDefaultAsync(r => r.Id == id && r.FirmId == user.FirmId);
+        if (rec == null) return NotFound();
+
+        if (req.RefundAmount <= 0m || req.RefundAmount > rec.UnallocatedAmount)
+            return BadRequest(new ProblemDetails { Title = "Invalid Refund", Detail = $"Refund amount must be between ₹0.01 and unallocated ₹{rec.UnallocatedAmount:N2}.", Status = 400 });
+
+        rec.RefundedAmount += req.RefundAmount;
+        rec.UnallocatedAmount -= req.RefundAmount;
+        rec.Notes = string.IsNullOrWhiteSpace(rec.Notes) ? $"Refund: {req.Reason.Trim()}" : $"{rec.Notes} | Refund: {req.Reason.Trim()}";
+        await _db.SaveChangesAsync();
+
+        var allocDtos = rec.Allocations
+            .Select(a => new ReceiptAllocationDto(a.Id, a.InvoiceId, a.Invoice.InvoiceNumber, a.AllocatedAmount, a.AllocatedAt))
+            .ToList();
+
+        return Ok(new ReceiptDto(
+            rec.Id, rec.ReceiptNumber, rec.ClientId, rec.Client.Name, rec.ReceiptDate, rec.PaymentMode,
+            rec.ReferenceNo, rec.BankName, rec.Amount, rec.AllocatedAmount, rec.UnallocatedAmount,
+            rec.IsAdvance, rec.RefundedAmount, rec.Notes, rec.RecordedBy.FullName, allocDtos));
     }
 
     // ─── Ageing & Separate Financial Ledger Summary ───

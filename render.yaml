@@ -2,7 +2,7 @@ databases:
   - name: capms-db
     databaseName: capms_prod
     user: capms_app
-    plan: free # Upgrade to basic/starter for production retention & backups
+    plan: free # Upgrade to basic/starter for automated backups & retention
 
 services:
   - type: web
@@ -22,11 +22,15 @@ services:
       - key: CAPMS_AUTO_INIT_DB
         value: "true"
       - key: SeedOnStartup
-        value: "true" # Change to "false" after initial admin & firm setup
+        value: "true"
+      - key: CAPMS_SEED_DEMO
+        value: "true" # Set to "false" + provide CAPMS_ADMIN_EMAIL/CAPMS_ADMIN_PASSWORD for live firm launch
       - key: CAPMS_DISABLE_HANGFIRE
         value: "false"
-      - key: Cors__AllowedOrigins__0
+      - key: CAPMS_CORS_ORIGINS
         value: "https://YOUR-VERCEL-APP.vercel.app"
+      - key: CAPMS_COOKIE_SAMESITE
+        value: "Lax" # Use "None" if Vercel calls Render directly without vercel.json proxy
     # Uncomment on Starter plan or higher for persistent Document Vault & Auth keys:
     # disk:
     #   name: capms-vault

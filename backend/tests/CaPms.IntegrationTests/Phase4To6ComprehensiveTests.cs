@@ -72,7 +72,7 @@ public class Phase4To6ComprehensiveTests
 
             Grant(finRole.Id, RbacModule.Invoices, RbacAction.View, RbacAction.Create, RbacAction.Edit, RbacAction.Export);
             Grant(finRole.Id, RbacModule.CreditNotes, RbacAction.View, RbacAction.Create);
-            Grant(finRole.Id, RbacModule.Receipts, RbacAction.View, RbacAction.Create, RbacAction.Export);
+            Grant(finRole.Id, RbacModule.Receipts, RbacAction.View, RbacAction.Create, RbacAction.Edit, RbacAction.Approve, RbacAction.Export);
             Grant(finRole.Id, RbacModule.Reports, RbacAction.View, RbacAction.Export);
 
             await db.SaveChangesAsync();
@@ -246,6 +246,26 @@ public class Phase4To6ComprehensiveTests
         // Article blocked from financial dashboard -> 403
         var empBlocked = await articleHttp.GetAsync("/api/v1/reports/partner-dashboard");
         Assert.Equal(HttpStatusCode.Forbidden, empBlocked.StatusCode);
+
+        // Record Advance Receipt (6,800) then allocate to invoice + verify zero remaining balance
+        var advResp = await financeHttp.PostAsJsonAsync("/api/v1/billing/receipts", new CreateReceiptRequestDto
+        {
+            ClientId = scopedId,
+            Amount = 6800m,
+            IsAdvance = true,
+            Notes = "Advance retainer"
+        });
+        Assert.Equal(HttpStatusCode.Created, advResp.StatusCode);
+        var adv = await advResp.Content.ReadFromJsonAsync<ReceiptDto>(JsonOpts);
+        Assert.Equal(6800m, adv!.UnallocatedAmount);
+
+        var allocAdvResp = await financeHttp.PostAsJsonAsync($"/api/v1/billing/receipts/{adv.Id}/allocate", new AllocateReceiptRequestDto
+        {
+            Allocations = [new ReceiptAllocationInputDto { InvoiceId = inv.Id, Amount = 6800m }]
+        });
+        Assert.Equal(HttpStatusCode.OK, allocAdvResp.StatusCode);
+        var allocated = await allocAdvResp.Content.ReadFromJsonAsync<ReceiptDto>(JsonOpts);
+        Assert.Equal(0m, allocated!.UnallocatedAmount);
     }
 
     [Fact]

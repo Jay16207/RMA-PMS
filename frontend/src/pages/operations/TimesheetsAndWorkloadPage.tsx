@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Plus, Send, Trash2, XCircle } from 'lucide-react';
-import { apiClient, extractProblemMessage } from '@/api/client';
+import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -43,7 +43,7 @@ export const TimesheetsPage: React.FC = () => {
   const tsQuery = useQuery({
     queryKey: ['timesheets'],
     queryFn: async () => {
-      const res = await fetch('/api/v1/timesheets', { credentials: 'include' });
+      const res = await apiFetch('/api/v1/timesheets');
       if (!res.ok) throw new Error('Failed to load timesheets');
       return (await res.json()) as TimesheetItem[];
     },
@@ -61,9 +61,8 @@ export const TimesheetsPage: React.FC = () => {
     mutationFn: async (submit: boolean) => {
       const fallbackClientId = clientsQuery.data?.[0]?.id ?? '';
       const cleaned = rows.map((r) => ({ ...r, clientId: r.clientId || fallbackClientId }));
-      const res = await fetch('/api/v1/timesheets', {
+      const res = await apiFetch('/api/v1/timesheets', {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ weekStartDate: weekStart, submitForApproval: submit, entries: cleaned }),
       });
@@ -80,9 +79,8 @@ export const TimesheetsPage: React.FC = () => {
 
   const reviewMutation = useMutation({
     mutationFn: async ({ id, approve }: { id: string; approve: boolean }) => {
-      const res = await fetch(`/api/v1/timesheets/${id}/review`, {
+      const res = await apiFetch(`/api/v1/timesheets/${id}/review`, {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ approve, remarks: approve ? 'Approved' : 'Please revise time allocation' }),
       });
@@ -222,7 +220,7 @@ export const WorkloadPage: React.FC = () => {
   const { data } = useQuery({
     queryKey: ['reports-workload'],
     queryFn: async () => {
-      const res = await fetch('/api/v1/reports/workload', { credentials: 'include' });
+      const res = await apiFetch('/api/v1/reports/workload');
       if (!res.ok) throw new Error('Failed to load workload');
       return (await res.json()) as {
         employeeUserId: string;

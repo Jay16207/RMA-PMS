@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, RotateCcw, ShieldCheck, XCircle } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { extractProblemMessage } from '@/api/client';
+import { apiFetch, extractProblemMessage } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -50,7 +50,7 @@ export const ReviewsPage: React.FC = () => {
     queryKey: ['reviews', statusFilter],
     queryFn: async () => {
       const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
-      const res = await fetch(`/api/v1/reviews${qs}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/reviews${qs}`);
       if (!res.ok) throw new Error('Failed to load review queue');
       return (await res.json()) as ReviewCycle[];
     },
@@ -58,9 +58,8 @@ export const ReviewsPage: React.FC = () => {
 
   const decideMutation = useMutation({
     mutationFn: async ({ id, decision }: { id: string; decision: 'Approved' | 'ReworkRequested' | 'Rejected' }) => {
-      const res = await fetch(`/api/v1/reviews/${id}/decide`, {
+      const res = await apiFetch(`/api/v1/reviews/${id}/decide`, {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decision, remarks }),
       });

@@ -1,18 +1,28 @@
-import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2 } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Link } from 'react-router-dom';
+import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 
 export const FeeArrangementsPage: React.FC = () => {
+  const { hasPermission } = useAuth();
+  const qc = useQueryClient();
+  const canApprove = hasPermission('Engagements', 'Approve');
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
   const { data } = useQuery({
     queryKey: ['billing-fees'],
     queryFn: async () => {
-      const res = await fetch('/api/v1/billing/fees', { credentials: 'include' });
+      const res = await apiFetch('/api/v1/billing/fees');
       if (!res.ok) throw new Error('Failed to load fees');
       return (await res.json()) as {
         id: string;
+        engagementId: string;
         engagementName: string;
+        clientId: string;
         clientName: string;
         feeType: string;
         billingFrequency: string;
@@ -25,12 +35,28 @@ export const FeeArrangementsPage: React.FC = () => {
     },
   });
 
+  const approveMutation = useMutation({
+    mutationFn: async (feeId: string) => {
+      const { error } = await apiClient.PUT('/api/v1/engagements/fee-arrangements/{feeId}/approve', {
+        params: { path: { feeId } },
+      });
+      if (error) throw new Error(extractProblemMessage(error));
+    },
+    onSuccess: () => {
+      setErrMsg(null);
+      qc.invalidateQueries({ queryKey: ['billing-fees'] });
+    },
+    onError: (e: Error) => setErrMsg(e.message),
+  });
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="font-serif text-3xl font-semibold tracking-tight text-[#1c1917]">Engagement Fee Arrangements</h1>
         <p className="mt-1 text-sm text-[#57534e]">Approved fixed, retainer, hourly, and milestone fee schedules across client engagements.</p>
       </div>
+
+      {errMsg && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">{errMsg}</div>}
 
       <div className="overflow-x-auto rounded-xl border border-[#e7e5e4] bg-white">
         <table className="min-w-full divide-y divide-[#e7e5e4] text-left text-xs">
@@ -42,12 +68,17 @@ export const FeeArrangementsPage: React.FC = () => {
               <th className="px-4 py-3">Effective From</th>
               <th className="px-4 py-3 text-right">Agreed Fee / Retainer</th>
               <th className="px-4 py-3">Maker-Checker Status</th>
+              <th className="px-4 py-3 text-right">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#f5f5f4]">
             {(data ?? []).map((f) => (
               <tr key={f.id}>
-                <td className="px-4 py-3 font-medium text-[#1c1917]">{f.clientName}</td>
+                <td className="px-4 py-3 font-medium text-[#1c1917]">
+                  <Link to={`/clients/${f.clientId}`} className="hover:text-[#065f46] hover:underline">
+                    {f.clientName}
+                  </Link>
+                </td>
                 <td className="px-4 py-3 text-[#57534e]">{f.engagementName}</td>
                 <td className="px-4 py-3">{f.feeType} ({f.billingFrequency})</td>
                 <td className="px-4 py-3">{formatDateIN(f.effectiveFrom)}</td>
@@ -58,6 +89,17 @@ export const FeeArrangementsPage: React.FC = () => {
                   <span className={f.isApproved ? 'rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700' : 'rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800'}>
                     {f.isApproved ? 'Approved' : 'Pending Checker'}
                   </span>
+                </td>
+                <td className="px-4 py-3 text-right">
+                  {!f.isApproved && canApprove && (
+                    <button
+                      type="button"
+                      onClick={() => approveMutation.mutate(f.id)}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#065f46] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3 w-3" /> Approve Fee
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -73,7 +115,7 @@ export const FinanceDashboardPage: React.FC = () => {
   const { data } = useQuery({
     queryKey: ['finance-summary', selectedFy],
     queryFn: async () => {
-      const res = await fetch(`/api/v1/billing/finance-summary?financialYear=${encodeURIComponent(selectedFy)}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/billing/finance-summary?financialYear=${encodeURIComponent(selectedFy)}`);
       if (!res.ok) throw new Error('Failed to load finance summary');
       return (await res.json()) as {
         financialYear: string;

@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import createClient, { type Middleware } from 'openapi-fetch';
 import type { paths } from './schema';
 
@@ -10,6 +11,8 @@ export interface ProblemDetails {
   errors?: Record<string, string[]>;
 }
 
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ?? '';
+
 type ForbiddenListener = (detail: string) => void;
 const forbiddenListeners = new Set<ForbiddenListener>();
 
@@ -18,35 +21,49 @@ export function subscribeForbidden(listener: ForbiddenListener): () => void {
   return () => forbiddenListeners.delete(listener);
 }
 
+async function handleResponseStatus(response: Response, requestUrl: string): Promise<void> {
+  if (response.status === 401) {
+    const pathname = new URL(requestUrl, window.location.origin).pathname;
+    const isAuthCheck = pathname === '/api/v1/auth/me' || pathname === '/api/v1/auth/login';
+    if (!isAuthCheck && window.location.pathname !== '/login') {
+      window.location.assign('/login');
+    }
+  } else if (response.status === 403) {
+    let detail = 'You do not have permission to perform this action.';
+    try {
+      const clone = response.clone();
+      const body = (await clone.json()) as ProblemDetails;
+      if (body?.detail) detail = body.detail;
+    } catch {
+      // Ignore parse failures
+    }
+    forbiddenListeners.forEach((fn) => fn(detail));
+  }
+}
+
 const authMiddleware: Middleware = {
   async onResponse({ response, request }) {
-    if (response.status === 401) {
-      const url = new URL(request.url, window.location.origin);
-      const isAuthCheck = url.pathname === '/api/v1/auth/me' || url.pathname === '/api/v1/auth/login';
-      if (!isAuthCheck && window.location.pathname !== '/login') {
-        window.location.assign('/login');
-      }
-    } else if (response.status === 403) {
-      let detail = 'You do not have permission to perform this action.';
-      try {
-        const clone = response.clone();
-        const body = (await clone.json()) as ProblemDetails;
-        if (body?.detail) detail = body.detail;
-      } catch {
-        // Ignore parse failures
-      }
-      forbiddenListeners.forEach((fn) => fn(detail));
-    }
+    await handleResponseStatus(response, request.url);
     return response;
   },
 };
 
 export const apiClient = createClient<paths>({
-  baseUrl: '',
+  baseUrl: API_BASE_URL,
   credentials: 'include',
 });
 
 apiClient.use(authMiddleware);
+
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const target = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
+  const response = await fetch(target, {
+    ...init,
+    credentials: 'include',
+  });
+  await handleResponseStatus(response, target);
+  return response;
+}
 
 export function extractProblemMessage(error: unknown, fallback = 'Request failed'): string {
   if (!error || typeof error !== 'object') return fallback;

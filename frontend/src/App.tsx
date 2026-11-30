@@ -1,32 +1,36 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { AppShell } from '@/layouts/AppShell';
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { MfaVerifyPage } from '@/pages/auth/MfaVerifyPage';
-import { SecuritySettingsPage } from '@/pages/auth/SecuritySettingsPage';
 import { DashboardPage } from '@/pages/DashboardPage';
-import { UsersPage } from '@/pages/admin/UsersPage';
-import { RoleMatrixPage } from '@/pages/admin/RoleMatrixPage';
-import { MastersPage } from '@/pages/admin/MastersPage';
-import { AuditLogsPage } from '@/pages/admin/AuditLogsPage';
-import { EmployeesPage } from '@/pages/employees/EmployeesPage';
-import { ClientsListPage } from '@/pages/clients/ClientsListPage';
-import { ClientDetailPage } from '@/pages/clients/ClientDetailPage';
-import { ClientImportPage } from '@/pages/clients/ClientImportPage';
-import { TasksPage } from '@/pages/tasks/TasksPage';
-import { TaskDetailPage } from '@/pages/tasks/TaskDetailPage';
-import { EmployeeDashboardPage } from '@/pages/dashboards/EmployeeDashboardPage';
-import { CompliancePage } from '@/pages/compliance/CompliancePage';
-import { DocumentsPage } from '@/pages/documents/DocumentsPage';
-import { ReviewsPage } from '@/pages/reviews/ReviewsPage';
-import { InvoicesPage } from '@/pages/billing/InvoicesPage';
-import { ReceiptsPage } from '@/pages/billing/ReceiptsPage';
-import { AgeingPage } from '@/pages/billing/AgeingPage';
-import { FeeArrangementsPage, FinanceDashboardPage } from '@/pages/billing/FeesAndFinancePage';
-import { TimesheetsPage, WorkloadPage } from '@/pages/operations/TimesheetsAndWorkloadPage';
-import { ManagerDashboardPage, PartnerDashboardPage } from '@/pages/dashboards/ExecutiveDashboardsPage';
+
+const SecuritySettingsPage = lazy(() => import('@/pages/auth/SecuritySettingsPage').then((m) => ({ default: m.SecuritySettingsPage })));
+const UsersPage = lazy(() => import('@/pages/admin/UsersPage').then((m) => ({ default: m.UsersPage })));
+const RoleMatrixPage = lazy(() => import('@/pages/admin/RoleMatrixPage').then((m) => ({ default: m.RoleMatrixPage })));
+const MastersPage = lazy(() => import('@/pages/admin/MastersPage').then((m) => ({ default: m.MastersPage })));
+const AuditLogsPage = lazy(() => import('@/pages/admin/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })));
+const EmployeesPage = lazy(() => import('@/pages/employees/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
+const ClientsListPage = lazy(() => import('@/pages/clients/ClientsListPage').then((m) => ({ default: m.ClientsListPage })));
+const ClientDetailPage = lazy(() => import('@/pages/clients/ClientDetailPage').then((m) => ({ default: m.ClientDetailPage })));
+const ClientImportPage = lazy(() => import('@/pages/clients/ClientImportPage').then((m) => ({ default: m.ClientImportPage })));
+const TasksPage = lazy(() => import('@/pages/tasks/TasksPage').then((m) => ({ default: m.TasksPage })));
+const TaskDetailPage = lazy(() => import('@/pages/tasks/TaskDetailPage').then((m) => ({ default: m.TaskDetailPage })));
+const EmployeeDashboardPage = lazy(() => import('@/pages/dashboards/EmployeeDashboardPage').then((m) => ({ default: m.EmployeeDashboardPage })));
+const CompliancePage = lazy(() => import('@/pages/compliance/CompliancePage').then((m) => ({ default: m.CompliancePage })));
+const DocumentsPage = lazy(() => import('@/pages/documents/DocumentsPage').then((m) => ({ default: m.DocumentsPage })));
+const ReviewsPage = lazy(() => import('@/pages/reviews/ReviewsPage').then((m) => ({ default: m.ReviewsPage })));
+const InvoicesPage = lazy(() => import('@/pages/billing/InvoicesPage').then((m) => ({ default: m.InvoicesPage })));
+const ReceiptsPage = lazy(() => import('@/pages/billing/ReceiptsPage').then((m) => ({ default: m.ReceiptsPage })));
+const AgeingPage = lazy(() => import('@/pages/billing/AgeingPage').then((m) => ({ default: m.AgeingPage })));
+const FeeArrangementsPage = lazy(() => import('@/pages/billing/FeesAndFinancePage').then((m) => ({ default: m.FeeArrangementsPage })));
+const FinanceDashboardPage = lazy(() => import('@/pages/billing/FeesAndFinancePage').then((m) => ({ default: m.FinanceDashboardPage })));
+const TimesheetsPage = lazy(() => import('@/pages/operations/TimesheetsAndWorkloadPage').then((m) => ({ default: m.TimesheetsPage })));
+const WorkloadPage = lazy(() => import('@/pages/operations/TimesheetsAndWorkloadPage').then((m) => ({ default: m.WorkloadPage })));
+const PartnerDashboardPage = lazy(() => import('@/pages/dashboards/ExecutiveDashboardsPage').then((m) => ({ default: m.PartnerDashboardPage })));
+const ManagerDashboardPage = lazy(() => import('@/pages/dashboards/ExecutiveDashboardsPage').then((m) => ({ default: m.ManagerDashboardPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -54,7 +58,8 @@ export const App: React.FC = () => (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
       <BrowserRouter>
-        <Routes>
+        <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-[#faf8f5] text-xs text-[#57534e]">Loading module...</div>}>
+          <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/mfa-verify" element={<MfaVerifyPage />} />
 
@@ -93,7 +98,8 @@ export const App: React.FC = () => (
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   </QueryClientProvider>

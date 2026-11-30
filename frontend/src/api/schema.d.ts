@@ -939,6 +939,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/billing/invoices/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WriteOffOrCancelInvoiceRequestDto"];
+                    "text/json": components["schemas"]["WriteOffOrCancelInvoiceRequestDto"];
+                    "application/*+json": components["schemas"]["WriteOffOrCancelInvoiceRequestDto"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["InvoiceDetailDto"];
+                        "application/json": components["schemas"]["InvoiceDetailDto"];
+                        "text/json": components["schemas"]["InvoiceDetailDto"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/billing/invoices/{id}/pdf": {
         parameters: {
             query?: never;
@@ -1161,6 +1206,96 @@ export interface paths {
             responses: {
                 /** @description Created */
                 201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ReceiptDto"];
+                        "application/json": components["schemas"]["ReceiptDto"];
+                        "text/json": components["schemas"]["ReceiptDto"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/receipts/{id}/allocate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AllocateReceiptRequestDto"];
+                    "text/json": components["schemas"]["AllocateReceiptRequestDto"];
+                    "application/*+json": components["schemas"]["AllocateReceiptRequestDto"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ReceiptDto"];
+                        "application/json": components["schemas"]["ReceiptDto"];
+                        "text/json": components["schemas"]["ReceiptDto"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/receipts/{id}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RefundReceiptRequestDto"];
+                    "text/json": components["schemas"]["RefundReceiptRequestDto"];
+                    "application/*+json": components["schemas"]["RefundReceiptRequestDto"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5151,6 +5286,9 @@ export interface components {
             /** Format: double */
             outstandingAmount: number | string;
         };
+        AllocateReceiptRequestDto: {
+            allocations?: components["schemas"]["ReceiptAllocationInputDto"][];
+        };
         AppNotificationDto: {
             /** Format: uuid */
             id: string;
@@ -6579,6 +6717,11 @@ export interface components {
             defaultAssigneeId: null | string;
             financialYear: null | string;
             isActive: boolean;
+        };
+        RefundReceiptRequestDto: {
+            /** Format: double */
+            refundAmount?: number | string;
+            reason?: string;
         };
         ReopenTaskRequestDto: {
             reason: string;

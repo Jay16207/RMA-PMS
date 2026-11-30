@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2, Download, FileText, FolderOpen, History, Lock, Plus, UploadCloud,
 } from 'lucide-react';
-import { apiClient, extractProblemMessage } from '@/api/client';
+import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -91,8 +91,16 @@ export const DocumentsPage: React.FC = () => {
   const [upConf, setUpConf] = useState(false);
   const [upFile, setUpFile] = useState<File | null>(null);
 
-  // Versions drawer
+  // Versions drawer & New Version modal
   const [versionDoc, setVersionDoc] = useState<DocItem | null>(null);
+  const [newVerDoc, setNewVerDoc] = useState<DocItem | null>(null);
+  const [newVerFile, setNewVerFile] = useState<File | null>(null);
+  const [newVerNote, setNewVerNote] = useState('');
+
+  // New Folder modal
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [flClientId, setFlClientId] = useState('');
+  const [flName, setFlName] = useState('');
 
   // Request modal
   const [reqOpen, setReqOpen] = useState(false);
@@ -103,7 +111,7 @@ export const DocumentsPage: React.FC = () => {
   const foldersQuery = useQuery({
     queryKey: ['doc-folders', selectedFy],
     queryFn: async () => {
-      const res = await fetch(`/api/v1/documents/folders?financialYear=${encodeURIComponent(selectedFy)}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/documents/folders?financialYear=${encodeURIComponent(selectedFy)}`);
       if (!res.ok) throw new Error('Failed to load folders');
       return (await res.json()) as DocFolder[];
     },
@@ -115,7 +123,7 @@ export const DocumentsPage: React.FC = () => {
       const p = new URLSearchParams({ financialYear: selectedFy });
       if (selectedFolderId) p.set('folderId', selectedFolderId);
       if (selectedClass) p.set('classification', selectedClass);
-      const res = await fetch(`/api/v1/documents?${p.toString()}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/documents?${p.toString()}`);
       if (!res.ok) throw new Error('Failed to load documents');
       return (await res.json()) as DocItem[];
     },
@@ -124,7 +132,7 @@ export const DocumentsPage: React.FC = () => {
   const requestsQuery = useQuery({
     queryKey: ['doc-requests'],
     queryFn: async () => {
-      const res = await fetch('/api/v1/documents/requests', { credentials: 'include' });
+      const res = await apiFetch('/api/v1/documents/requests');
       if (!res.ok) throw new Error('Failed to load requests');
       return (await res.json()) as DocRequest[];
     },
@@ -134,7 +142,7 @@ export const DocumentsPage: React.FC = () => {
     queryKey: ['doc-versions', versionDoc?.id],
     enabled: !!versionDoc,
     queryFn: async () => {
-      const res = await fetch(`/api/v1/documents/${versionDoc!.id}/versions`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/documents/${versionDoc!.id}/versions`);
       if (!res.ok) throw new Error('Failed to load versions');
       return (await res.json()) as DocVersion[];
     },
@@ -160,7 +168,7 @@ export const DocumentsPage: React.FC = () => {
       form.append('isConfidential', String(upConf));
       form.append('file', upFile);
 
-      const res = await fetch('/api/v1/documents/upload', { method: 'POST', credentials: 'include', body: form });
+      const res = await apiFetch('/api/v1/documents/upload', { method: 'POST', body: form });
       if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null), 'Upload failed'));
       return res.json();
     },
@@ -176,11 +184,50 @@ export const DocumentsPage: React.FC = () => {
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
+  const createFolderMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiFetch('/api/v1/documents/folders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId: flClientId, financialYear: selectedFy, name: flName }),
+      });
+      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
+      return res.json();
+    },
+    onSuccess: () => {
+      setBanner('Document folder created.');
+      setFolderOpen(false);
+      setFlName('');
+      qc.invalidateQueries({ queryKey: ['doc-folders'] });
+    },
+    onError: (e: Error) => setErrorMsg(e.message),
+  });
+
+  const uploadVersionMutation = useMutation({
+    mutationFn: async () => {
+      if (!newVerDoc || !newVerFile) throw new Error('Choose a file for the new version.');
+      const form = new FormData();
+      if (newVerNote) form.append('changeNote', newVerNote);
+      form.append('file', newVerFile);
+      const res = await apiFetch(`/api/v1/documents/${newVerDoc.id}/versions`, { method: 'POST', body: form });
+      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
+      return res.json();
+    },
+    onSuccess: (v) => {
+      setBanner(`Uploaded version v${v.versionNo} cleanly.`);
+      setNewVerDoc(null);
+      setNewVerFile(null);
+      setNewVerNote('');
+      qc.invalidateQueries({ queryKey: ['doc-items'] });
+      qc.invalidateQueries({ queryKey: ['doc-versions'] });
+    },
+    onError: (e: Error) => setErrorMsg(e.message),
+  });
+
   const requestMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch('/api/v1/documents/requests', {
+      const res = await apiFetch('/api/v1/documents/requests', {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clientId: reqClientId, title: reqTitle, description: reqDesc }),
       });
@@ -197,9 +244,8 @@ export const DocumentsPage: React.FC = () => {
   });
 
   const markRequestReceived = async (id: string) => {
-    await fetch(`/api/v1/documents/requests/${id}`, {
+    await apiFetch(`/api/v1/documents/requests/${id}`, {
       method: 'PATCH',
-      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'Received' }),
     });
@@ -207,7 +253,7 @@ export const DocumentsPage: React.FC = () => {
   };
 
   const handleDownload = async (doc: DocItem) => {
-    const res = await fetch(`/api/v1/documents/${doc.id}/download`, { credentials: 'include' });
+    const res = await apiFetch(`/api/v1/documents/${doc.id}/download`);
     if (!res.ok) {
       setErrorMsg('Download denied or file missing.');
       return;
@@ -285,7 +331,21 @@ export const DocumentsPage: React.FC = () => {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Folder Tree */}
           <div className="rounded-xl border border-[#e7e5e4] bg-white p-4 lg:col-span-3 space-y-2 h-fit">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#78716c]">Client → FY Folders</div>
+            <div className="flex items-center justify-between">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#78716c]">Client → FY Folders</div>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFlClientId(clientsQuery.data?.[0]?.id ?? '');
+                    setFolderOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#065f46] hover:underline cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" /> Folder
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => setSelectedFolderId('')}
@@ -370,7 +430,16 @@ export const DocumentsPage: React.FC = () => {
                           {doc.uploadedByName}
                           <div className="text-[10px]">{formatDateIN(doc.updatedAt)}</div>
                         </td>
-                        <td className="px-4 py-3 text-right space-x-2">
+                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                          {hasPermission('Documents', 'Edit') && (
+                            <button
+                              type="button"
+                              onClick={() => setNewVerDoc(doc)}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#d6d3d1] px-2 py-1 text-[11px] font-medium hover:bg-[#faf8f5] cursor-pointer"
+                            >
+                              + v{doc.currentVersionNo + 1}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setVersionDoc(doc)}
@@ -437,6 +506,50 @@ export const DocumentsPage: React.FC = () => {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* New Folder Modal */}
+      {folderOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
+            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Create Vault Folder</h2>
+            <div>
+              <label className="block font-medium text-[#57534e]">Client</label>
+              <select value={flClientId} onChange={(e) => setFlClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+                {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium text-[#57534e]">Folder Name (FY {selectedFy})</label>
+              <input value={flName} onChange={(e) => setFlName(e.target.value)} placeholder="e.g. Tax Audit 44AB Working Papers" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setFolderOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+              <button type="button" disabled={!flName.trim() || createFolderMutation.isPending} onClick={() => createFolderMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">Create Folder</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upload New Version Modal */}
+      {newVerDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
+            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Upload Version v{newVerDoc.currentVersionNo + 1} — {newVerDoc.title}</h2>
+            <div>
+              <label className="block font-medium text-[#57534e]">Change Note</label>
+              <input value={newVerNote} onChange={(e) => setNewVerNote(e.target.value)} placeholder="Updated schedules after partner review" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+            </div>
+            <div>
+              <label className="block font-medium text-[#57534e]">Replacement File</label>
+              <input type="file" onChange={(e) => setNewVerFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setNewVerDoc(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+              <button type="button" disabled={!newVerFile || uploadVersionMutation.isPending} onClick={() => uploadVersionMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">Upload Version</button>
+            </div>
+          </div>
         </div>
       )}
 

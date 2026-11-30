@@ -272,14 +272,13 @@ public static class SeedData
             return user;
         }
 
-        // Team Test Run Profiles (always seeded)
-        await EnsureUser("ronak@rma-demo.example", "Ronak", "TEAM-001", "Principal", "SuperAdmin", EmployeeType.Partner, "Statutory & Tax Audit", 2500m, 6000m, "Ronak@123");
-        await EnsureUser("mihir@rma-demo.example", "Mihir", "TEAM-002", "Manager", "Manager", EmployeeType.Manager, "Statutory & Tax Audit", 1200m, 3000m, "Mihir@123");
-        await EnsureUser("jay@rma-demo.example", "Jay", "TEAM-003", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "Statutory & Tax Audit", 250m, 750m, "Jay@123");
-        await EnsureUser("dharm@rma-demo.example", "Dharm", "TEAM-004", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "Statutory & Tax Audit", 250m, 750m, "Dharm@123");
-        await EnsureUser("radhe@rma-demo.example", "Radhe", "TEAM-005", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "GST & Indirect Tax", 250m, 750m, "Radhe@123");
-        await EnsureUser("bhavy@rma-demo.example", "Bhavy", "TEAM-006", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "GST & Indirect Tax", 250m, 750m, "Bhavy@123");
-        await EnsureUser("parth@rma-demo.example", "Parth", "TEAM-007", "Accountant", "EmployeeArticle", EmployeeType.Senior, "Direct Tax & Litigation", 500m, 1200m, "Parth@123");
+        // Bootstrap initial Production Admin from environment if supplied (zero hardcoded prod passwords)
+        var bootstrapAdminEmail = Environment.GetEnvironmentVariable("CAPMS_ADMIN_EMAIL");
+        var bootstrapAdminPass = Environment.GetEnvironmentVariable("CAPMS_ADMIN_PASSWORD");
+        if (!string.IsNullOrWhiteSpace(bootstrapAdminEmail) && !string.IsNullOrWhiteSpace(bootstrapAdminPass))
+        {
+            await EnsureUser(bootstrapAdminEmail.Trim(), "Practice Administrator", "EMP-ADM", "Managing Partner", "Partner", EmployeeType.Partner, "Statutory & Tax Audit", 2500m, 6000m, bootstrapAdminPass);
+        }
 
         // Predefined Work Pack Templates (always available for Assign Work)
         if (!await db.TaskTemplates.AnyAsync())
@@ -313,6 +312,15 @@ public static class SeedData
 
         if (!includeDemoData)
             return;
+
+        // Prototype / Demo team & synthetic accounts (only when --prototype or CAPMS_SEED_DEMO=true)
+        var teamRonak = await EnsureUser("ronak@rma-demo.example", "Ronak", "TEAM-001", "Principal", "SuperAdmin", EmployeeType.Partner, "Statutory & Tax Audit", 2500m, 6000m);
+        var teamMihir = await EnsureUser("mihir@rma-demo.example", "Mihir", "TEAM-002", "Manager", "Manager", EmployeeType.Manager, "Statutory & Tax Audit", 1200m, 3000m);
+        var teamJay = await EnsureUser("jay@rma-demo.example", "Jay", "TEAM-003", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "Statutory & Tax Audit", 250m, 750m);
+        var teamDharm = await EnsureUser("dharm@rma-demo.example", "Dharm", "TEAM-004", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "Statutory & Tax Audit", 250m, 750m);
+        var teamRadhe = await EnsureUser("radhe@rma-demo.example", "Radhe", "TEAM-005", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "GST & Indirect Tax", 250m, 750m);
+        var teamBhavy = await EnsureUser("bhavy@rma-demo.example", "Bhavy", "TEAM-006", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "GST & Indirect Tax", 250m, 750m);
+        var teamParth = await EnsureUser("parth@rma-demo.example", "Parth", "TEAM-007", "Accountant", "FinanceBillingAdmin", EmployeeType.Senior, "Finance", 500m, 1200m);
 
         var admin = await EnsureUser("admin@rma-demo.example", "System Administrator", "EMP-000", "Super Admin", "SuperAdmin", EmployeeType.Admin, "Administration", 0m, 0m);
         var partner = await EnsureUser("partner@rma-demo.example", "CA Rajesh Mehta", "EMP-001", "Managing Partner", "Partner", EmployeeType.Partner, "Statutory & Tax Audit", 2500m, 6000m);
@@ -385,12 +393,20 @@ public static class SeedData
 
             await db.SaveChangesAsync();
 
-            // Assign article1 to first 4 clients, article2 to next 3 clients (for Layer 2 scope testing!)
+            // Assign demo article client scopes (Layer 2 isolation)
             foreach (var c in createdClients.Take(4))
+            {
                 db.UserClientScopes.Add(new UserClientScope { UserId = article1.Id, ClientId = c.Id, AssignedBy = partner.Id });
+                db.UserClientScopes.Add(new UserClientScope { UserId = teamJay.Id, ClientId = c.Id, AssignedBy = teamRonak.Id });
+                db.UserClientScopes.Add(new UserClientScope { UserId = teamDharm.Id, ClientId = c.Id, AssignedBy = teamRonak.Id });
+            }
 
             foreach (var c in createdClients.Skip(4).Take(3))
+            {
                 db.UserClientScopes.Add(new UserClientScope { UserId = article2.Id, ClientId = c.Id, AssignedBy = partner.Id });
+                db.UserClientScopes.Add(new UserClientScope { UserId = teamRadhe.Id, ClientId = c.Id, AssignedBy = teamRonak.Id });
+                db.UserClientScopes.Add(new UserClientScope { UserId = teamBhavy.Id, ClientId = c.Id, AssignedBy = teamRonak.Id });
+            }
 
             // Sample Engagements
             var serviceAudit = await db.ServiceMasters.FirstAsync(s => s.Code == "SA-CO");

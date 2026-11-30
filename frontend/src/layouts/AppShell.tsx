@@ -7,6 +7,7 @@ import {
   KeyRound, LayoutDashboard, LogOut, Menu, Receipt, Search, ShieldCheck, Users,
   UserCog, X,
 } from 'lucide-react';
+import { apiFetch } from '@/api/client';
 import { useAuth, type RbacModule } from '@/contexts/AuthContext';
 import { formatFinancialYear } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -122,7 +123,7 @@ export const AppShell: React.FC = () => {
     queryKey: ['my-notifications'],
     enabled: !!user,
     queryFn: async () => {
-      const res = await fetch('/api/v1/notifications', { credentials: 'include' });
+      const res = await apiFetch('/api/v1/notifications');
       if (!res.ok) return [] as NotificationDto[];
       return (await res.json()) as NotificationDto[];
     },
@@ -132,7 +133,7 @@ export const AppShell: React.FC = () => {
     queryKey: ['global-search', searchTerm],
     enabled: searchOpen && searchTerm.trim().length >= 2,
     queryFn: async () => {
-      const res = await fetch(`/api/v1/search?q=${encodeURIComponent(searchTerm.trim())}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/search?q=${encodeURIComponent(searchTerm.trim())}`);
       if (!res.ok) return { items: [] as SearchHit[] };
       return (await res.json()) as { items: SearchHit[] };
     },
@@ -149,14 +150,14 @@ export const AppShell: React.FC = () => {
   const unreadCount = (notificationsQuery.data ?? []).filter((n) => !n.isRead).length;
 
   const markRead = async (id: string, actionUrl?: string | null) => {
-    await fetch(`/api/v1/notifications/${id}/read`, { method: 'POST', credentials: 'include' });
+    await apiFetch(`/api/v1/notifications/${id}/read`, { method: 'POST' });
     qc.invalidateQueries({ queryKey: ['my-notifications'] });
     setOpenMenu(null);
     if (actionUrl) navigate(actionUrl);
   };
 
   const markAllRead = async () => {
-    await fetch('/api/v1/notifications/read-all', { method: 'POST', credentials: 'include' });
+    await apiFetch('/api/v1/notifications/read-all', { method: 'POST' });
     qc.invalidateQueries({ queryKey: ['my-notifications'] });
   };
 

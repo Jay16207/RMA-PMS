@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Banknote, FileDown, Plus } from 'lucide-react';
-import { apiClient, extractProblemMessage } from '@/api/client';
+import { ArrowRightLeft, Banknote, FileDown, Plus, Undo2 } from 'lucide-react';
+import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 
@@ -17,6 +17,7 @@ interface ReceiptDto {
   amount: number | string;
   allocatedAmount: number | string;
   unallocatedAmount: number | string;
+  refundedAmount: number | string;
   isAdvance: boolean;
   recordedByName: string;
   allocations: { id: string; invoiceId: string; invoiceNumber: string; allocatedAmount: number | string }[];
@@ -33,6 +34,8 @@ export const ReceiptsPage: React.FC = () => {
   const { hasPermission } = useAuth();
   const qc = useQueryClient();
   const canCreate = hasPermission('Receipts', 'Create');
+  const canEdit = hasPermission('Receipts', 'Edit');
+  const canApprove = hasPermission('Receipts', 'Approve');
 
   const [open, setOpen] = useState(false);
   const [clientId, setClientId] = useState('');
@@ -44,10 +47,19 @@ export const ReceiptsPage: React.FC = () => {
   const [banner, setBanner] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Allocate Existing Advance Modal
+  const [allocTarget, setAllocTarget] = useState<ReceiptDto | null>(null);
+  const [advAllocMap, setAdvAllocMap] = useState<Record<string, string>>({});
+
+  // Refund Modal
+  const [refundTarget, setRefundTarget] = useState<ReceiptDto | null>(null);
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundReason, setRefundReason] = useState('');
+
   const receiptsQuery = useQuery({
     queryKey: ['billing-receipts'],
     queryFn: async () => {
-      const res = await fetch('/api/v1/billing/receipts', { credentials: 'include' });
+      const res = await apiFetch('/api/v1/billing/receipts');
       if (!res.ok) throw new Error('Failed to load receipts');
       return (await res.json()) as ReceiptDto[];
     },
@@ -61,11 +73,12 @@ export const ReceiptsPage: React.FC = () => {
     },
   });
 
+  const activeClientForInvoices = allocTarget ? allocTarget.clientId : clientId;
   const openInvoicesQuery = useQuery({
-    queryKey: ['client-open-invoices', clientId],
-    enabled: !!clientId && open,
+    queryKey: ['client-open-invoices', activeClientForInvoices],
+    enabled: !!activeClientForInvoices && (open || !!allocTarget),
     queryFn: async () => {
-      const res = await fetch(`/api/v1/billing/invoices?clientId=${clientId}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/billing/invoices?clientId=${activeClientForInvoices}`);
       if (!res.ok) return [];
       const list = (await res.json()) as InvoiceMini[];
       return list.filter((i) => Number(i.balanceAmount) > 0);
@@ -83,9 +96,8 @@ export const ReceiptsPage: React.FC = () => {
       const allocations = Object.entries(allocMap)
         .filter(([, v]) => Number(v) > 0)
         .map(([invoiceId, v]) => ({ invoiceId, amount: Number(v) }));
-      const res = await fetch('/api/v1/billing/receipts', {
+      const res = await apiFetch('/api/v1/billing/receipts', {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId,
@@ -111,14 +123,60 @@ export const ReceiptsPage: React.FC = () => {
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
+  const allocateExistingMutation = useMutation({
+    mutationFn: async () => {
+      if (!allocTarget) throw new Error('No receipt selected');
+      const allocations = Object.entries(advAllocMap)
+        .filter(([, v]) => Number(v) > 0)
+        .map(([invoiceId, v]) => ({ invoiceId, amount: Number(v) }));
+      const res = await apiFetch(`/api/v1/billing/receipts/${allocTarget.id}/allocate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allocations }),
+      });
+      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
+      return res.json();
+    },
+    onSuccess: (rec) => {
+      setBanner(`Allocated funds from ${rec.receiptNumber}. Remaining unallocated: ${formatINR(rec.unallocatedAmount)}.`);
+      setErrorMsg(null);
+      setAllocTarget(null);
+      setAdvAllocMap({});
+      qc.invalidateQueries({ queryKey: ['billing-receipts'] });
+      qc.invalidateQueries({ queryKey: ['billing-invoices'] });
+    },
+    onError: (e: Error) => setErrorMsg(e.message),
+  });
+
+  const refundMutation = useMutation({
+    mutationFn: async () => {
+      if (!refundTarget) throw new Error('No receipt selected');
+      const res = await apiFetch(`/api/v1/billing/receipts/${refundTarget.id}/refund`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refundAmount: Number(refundAmount), reason: refundReason }),
+      });
+      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
+      return res.json();
+    },
+    onSuccess: (rec) => {
+      setBanner(`Recorded refund of ${formatINR(refundAmount)} on ${rec.receiptNumber}.`);
+      setErrorMsg(null);
+      setRefundTarget(null);
+      setRefundReason('');
+      qc.invalidateQueries({ queryKey: ['billing-receipts'] });
+    },
+    onError: (e: Error) => setErrorMsg(e.message),
+  });
+
   const downloadStatement = async (cId: string) => {
-    const res = await fetch(`/api/v1/billing/clients/${cId}/statement-pdf`, { credentials: 'include' });
+    const res = await apiFetch(`/api/v1/billing/clients/${cId}/statement-pdf`);
     if (!res.ok) return setErrorMsg('Statement export failed.');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `client-statement.pdf`;
+    a.download = 'client-statement.pdf';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -129,7 +187,7 @@ export const ReceiptsPage: React.FC = () => {
         <div>
           <h1 className="font-serif text-3xl font-semibold tracking-tight text-[#1c1917]">Receipts &amp; Multi-Invoice Allocations</h1>
           <p className="mt-1 text-sm text-[#57534e]">
-            Record NEFT/UPI/Cheque collections, split across open invoices without over-allocation, and track client advances.
+            Record NEFT/UPI/Cheque collections, split across open invoices without over-allocation, and manage client advances/refunds.
           </p>
         </div>
         {canCreate && (
@@ -159,7 +217,7 @@ export const ReceiptsPage: React.FC = () => {
               <th className="px-4 py-3">Allocated Invoices</th>
               <th className="px-4 py-3 text-right">Amount</th>
               <th className="px-4 py-3 text-right">Unallocated</th>
-              <th className="px-4 py-3 text-right">Statement</th>
+              <th className="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#f5f5f4]">
@@ -184,9 +242,27 @@ export const ReceiptsPage: React.FC = () => {
                 </td>
                 <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums">{formatINR(r.amount)}</td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-amber-700">{formatINR(r.unallocatedAmount)}</td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                  {Number(r.unallocatedAmount) > 0 && canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => { setAllocTarget(r); setAdvAllocMap({}); }}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#065f46]/30 bg-[#ecfdf5] px-2 py-1 text-[11px] font-semibold text-[#065f46] cursor-pointer"
+                    >
+                      <ArrowRightLeft className="h-3 w-3" /> Allocate
+                    </button>
+                  )}
+                  {Number(r.unallocatedAmount) > 0 && canApprove && (
+                    <button
+                      type="button"
+                      onClick={() => { setRefundTarget(r); setRefundAmount(String(r.unallocatedAmount)); setRefundReason(''); }}
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2 py-1 text-[11px] font-medium text-rose-700 cursor-pointer"
+                    >
+                      <Undo2 className="h-3 w-3" /> Refund
+                    </button>
+                  )}
                   <button type="button" onClick={() => downloadStatement(r.clientId)} className="inline-flex items-center gap-1 rounded-md border border-[#d6d3d1] px-2 py-1 text-[11px] font-medium hover:bg-[#faf8f5] cursor-pointer">
-                    <FileDown className="h-3 w-3" /> Statement PDF
+                    <FileDown className="h-3 w-3" /> Statement
                   </button>
                 </td>
               </tr>
@@ -195,6 +271,7 @@ export const ReceiptsPage: React.FC = () => {
         </table>
       </div>
 
+      {/* New Receipt Modal */}
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-lg rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
@@ -266,6 +343,66 @@ export const ReceiptsPage: React.FC = () => {
                 className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
               >
                 Save Receipt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Allocate Existing Advance Modal */}
+      {allocTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
+            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Allocate Unallocated Advance — {allocTarget.receiptNumber}</h2>
+            <p className="text-[#57534e]">Available to allocate: <strong className="font-mono text-[#065f46]">{formatINR(allocTarget.unallocatedAmount)}</strong></p>
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {(openInvoicesQuery.data ?? []).length === 0 ? (
+                <p className="text-[#78716c]">No open invoices found for {allocTarget.clientName}.</p>
+              ) : (
+                (openInvoicesQuery.data ?? []).map((inv) => (
+                  <div key={inv.id} className="flex items-center justify-between gap-2 rounded border border-[#e7e5e4] p-2">
+                    <div>
+                      <div className="font-mono font-semibold">{inv.invoiceNumber}</div>
+                      <div className="text-[11px] text-[#78716c]">Due: {formatINR(inv.balanceAmount)}</div>
+                    </div>
+                    <input
+                      type="number"
+                      value={advAllocMap[inv.id] ?? ''}
+                      onChange={(e) => setAdvAllocMap({ ...advAllocMap, [inv.id]: e.target.value })}
+                      placeholder="0.00"
+                      className="h-8 w-28 rounded border border-[#d6d3d1] px-2 text-right font-mono"
+                    />
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setAllocTarget(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+              <button type="button" disabled={allocateExistingMutation.isPending} onClick={() => allocateExistingMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">
+                Apply Allocation
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Refund Advance Modal */}
+      {refundTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
+            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Refund Client Advance — {refundTarget.receiptNumber}</h2>
+            <div>
+              <label className="block font-medium text-[#57534e]">Refund Amount (Max {formatINR(refundTarget.unallocatedAmount)})</label>
+              <input type="number" value={refundAmount} onChange={(e) => setRefundAmount(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
+            </div>
+            <div>
+              <label className="block font-medium text-[#57534e]">Refund Reference / Reason *</label>
+              <input value={refundReason} onChange={(e) => setRefundReason(e.target.value)} placeholder="NEFT refund reference / client request" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setRefundTarget(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+              <button type="button" disabled={!refundReason.trim() || refundMutation.isPending} onClick={() => refundMutation.mutate()} className="rounded-lg bg-rose-700 px-4 py-1.5 font-semibold text-white cursor-pointer">
+                Confirm Refund
               </button>
             </div>
           </div>

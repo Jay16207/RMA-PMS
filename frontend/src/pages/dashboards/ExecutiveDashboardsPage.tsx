@@ -2,6 +2,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FileDown, FileSpreadsheet, Info } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { apiFetch } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 
@@ -12,7 +13,7 @@ export const PartnerDashboardPage: React.FC = () => {
   const { data } = useQuery({
     queryKey: ['partner-dashboard', selectedFy],
     queryFn: async () => {
-      const res = await fetch(`/api/v1/reports/partner-dashboard?financialYear=${encodeURIComponent(selectedFy)}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/reports/partner-dashboard?financialYear=${encodeURIComponent(selectedFy)}`);
       if (!res.ok) throw new Error('Failed to load Partner MIS');
       return (await res.json()) as {
         financialYear: string;
@@ -48,7 +49,7 @@ export const PartnerDashboardPage: React.FC = () => {
   });
 
   const downloadMis = async (kind: 'pdf' | 'excel') => {
-    const res = await fetch(`/api/v1/reports/partner-dashboard/export-${kind}?financialYear=${encodeURIComponent(selectedFy)}`, { credentials: 'include' });
+    const res = await apiFetch(`/api/v1/reports/partner-dashboard/export-${kind}?financialYear=${encodeURIComponent(selectedFy)}`);
     if (!res.ok) return;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -213,7 +214,7 @@ export const ManagerDashboardPage: React.FC = () => {
   const { data } = useQuery({
     queryKey: ['manager-dashboard'],
     queryFn: async () => {
-      const res = await fetch('/api/v1/reports/manager-dashboard', { credentials: 'include' });
+      const res = await apiFetch('/api/v1/reports/manager-dashboard');
       if (!res.ok) throw new Error('Failed to load Manager dashboard');
       return (await res.json()) as {
         totalTeamTasks: number;

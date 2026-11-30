@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { formatDateIN, formatFinancialYear, formatINR, isValidGstin, isValidPan } from '@/lib/format';
-import { loginSchema } from '@/pages/auth/LoginPage';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { LoginPage, loginSchema } from '@/pages/auth/LoginPage';
 import { clientCreateSchema } from '@/pages/clients/ClientsListPage';
 import { PermissionGate } from '@/components/common/PermissionGate';
 import * as AuthCtx from '@/contexts/AuthContext';
@@ -81,5 +83,32 @@ describe('PermissionGate component', () => {
 
     expect(screen.queryByText('Secret Billing Action')).not.toBeInTheDocument();
     expect(screen.getByText(/Access Restricted \(403\)/i)).toBeInTheDocument();
+  });
+
+  it('renders clean email/password LoginPage without quick demo profile buttons', () => {
+    vi.spyOn(AuthCtx, 'useAuth').mockReturnValue({
+      user: null,
+      isLoading: false,
+      isAuthenticated: false,
+      hasPermission: () => false,
+      hasAnyRole: () => false,
+      selectedFy: '2026-27',
+      setSelectedFy: vi.fn(),
+      forbiddenBanner: null,
+      dismissForbiddenBanner: vi.fn(),
+      logout: vi.fn(),
+      refreshAuth: vi.fn(),
+    });
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LoginPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByLabelText(/Work Email/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Password/i)).toBeInTheDocument();
+    expect(screen.queryByText(/1-Click Team Profiles/i)).not.toBeInTheDocument();
   });
 });

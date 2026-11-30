@@ -132,7 +132,13 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.Cookie.SecurePolicy = (builder.Environment.IsDevelopment() || allowHttp)
         ? CookieSecurePolicy.SameAsRequest
         : CookieSecurePolicy.Always;
-    options.Cookie.SameSite = SameSiteMode.Lax;
+    var sameSiteEnv = Environment.GetEnvironmentVariable("CAPMS_COOKIE_SAMESITE");
+    options.Cookie.SameSite = sameSiteEnv?.ToLowerInvariant() switch
+    {
+        "none" => SameSiteMode.None,
+        "strict" => SameSiteMode.Strict,
+        _ => SameSiteMode.Lax
+    };
     options.Cookie.Name = "CaPms.Auth";
     options.SlidingExpiration = true;
     options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
@@ -195,11 +201,22 @@ builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-        policy.WithOrigins(origins)
-              .AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials();
+        var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+        var envOrigins = (Environment.GetEnvironmentVariable("CAPMS_CORS_ORIGINS") ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var origins = configuredOrigins.Concat(envOrigins)
+            .Select(o => o.Trim().TrimEnd('/'))
+            .Where(o => !string.IsNullOrWhiteSpace(o))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (origins.Length > 0)
+        {
+            policy.WithOrigins(origins)
+                  .AllowAnyHeader()
+                  .AllowAnyMethod()
+                  .AllowCredentials();
+        }
     });
 });
 
@@ -286,12 +303,24 @@ if (hasSpaRoot)
 {
     app.MapFallbackToFile("index.html");
 }
+else
+{
+    app.MapGet("/", () => Results.Ok(new
+    {
+        service = "CA Firm Practice Management System API",
+        status = "running",
+        health = "/api/v1/health",
+        version = "1.0.0"
+    }));
+}
 
 // ─── Optional Schema Init & Seed (Prototype / Development / Render Initial Boot) ───
 var autoInitDb = string.Equals(Environment.GetEnvironmentVariable("CAPMS_AUTO_INIT_DB"), "true", StringComparison.OrdinalIgnoreCase)
     || builder.Configuration.GetValue<bool>("AutoInitDatabase");
 var seedOnStartup = builder.Configuration.GetValue<bool>("SeedOnStartup")
     || string.Equals(Environment.GetEnvironmentVariable("SeedOnStartup"), "true", StringComparison.OrdinalIgnoreCase);
+var seedDemo = isPrototypeMode || isMemoryPrototype
+    || string.Equals(Environment.GetEnvironmentVariable("CAPMS_SEED_DEMO"), "true", StringComparison.OrdinalIgnoreCase);
 
 if (isPrototypeMode || isMemoryPrototype || autoInitDb || (app.Environment.IsDevelopment() && seedOnStartup))
 {
@@ -316,7 +345,7 @@ if (isPrototypeMode || isMemoryPrototype || autoInitDb || (app.Environment.IsDev
     {
         var um = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var rm = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
-        await SeedData.InitializeAsync(db, um, rm);
+        await SeedData.InitializeAsync(db, um, rm, seedDemo);
     }
 }
 

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CalendarClock, CheckCircle2, FileCheck2, Filter, Plus, RefreshCw, ShieldAlert,
 } from 'lucide-react';
-import { apiClient, extractProblemMessage } from '@/api/client';
+import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -101,11 +101,18 @@ export const CompliancePage: React.FC = () => {
   const [nfPeriod, setNfPeriod] = useState('Nov 2026');
   const [nfDueDate, setNfDueDate] = useState('2026-12-20');
 
+  // Client Applicability modal
+  const [appOpen, setAppOpen] = useState(false);
+  const [appClientId, setAppClientId] = useState('');
+  const [appRuleId, setAppRuleId] = useState('');
+  const [appApplicable, setAppApplicable] = useState(true);
+  const [appReason, setAppReason] = useState('');
+
   const rulesQuery = useQuery({
     queryKey: ['compliance-rules', typeFilter],
     queryFn: async () => {
       const qs = typeFilter ? `?type=${encodeURIComponent(typeFilter)}` : '';
-      const res = await fetch(`/api/v1/compliance/rules${qs}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/compliance/rules${qs}`);
       if (!res.ok) throw new Error('Failed to load compliance rules');
       return (await res.json()) as ComplianceRule[];
     },
@@ -118,7 +125,7 @@ export const CompliancePage: React.FC = () => {
       if (typeFilter) params.set('type', typeFilter);
       if (statusFilter) params.set('status', statusFilter);
       if (selectedFy) params.set('financialYear', selectedFy);
-      const res = await fetch(`/api/v1/compliance/filings?${params.toString()}`, { credentials: 'include' });
+      const res = await apiFetch(`/api/v1/compliance/filings?${params.toString()}`);
       if (!res.ok) throw new Error('Failed to load filings');
       return (await res.json()) as FilingRecord[];
     },
@@ -127,7 +134,7 @@ export const CompliancePage: React.FC = () => {
   const appQuery = useQuery({
     queryKey: ['compliance-applicability'],
     queryFn: async () => {
-      const res = await fetch('/api/v1/compliance/applicability', { credentials: 'include' });
+      const res = await apiFetch('/api/v1/compliance/applicability');
       if (!res.ok) throw new Error('Failed to load applicability');
       return (await res.json()) as ApplicabilityRow[];
     },
@@ -144,9 +151,8 @@ export const CompliancePage: React.FC = () => {
   const extendMutation = useMutation({
     mutationFn: async () => {
       if (!extendRule) throw new Error('No rule selected');
-      const res = await fetch(`/api/v1/compliance/rules/${extendRule.id}/extend`, {
+      const res = await apiFetch(`/api/v1/compliance/rules/${extendRule.id}/extend`, {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           financialYear: selectedFy,
@@ -174,9 +180,8 @@ export const CompliancePage: React.FC = () => {
   const ackMutation = useMutation({
     mutationFn: async () => {
       if (!ackFiling) throw new Error('No filing selected');
-      const res = await fetch(`/api/v1/compliance/filings/${ackFiling.id}/acknowledgement`, {
+      const res = await apiFetch(`/api/v1/compliance/filings/${ackFiling.id}/acknowledgement`, {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: 'Filed',
@@ -202,11 +207,34 @@ export const CompliancePage: React.FC = () => {
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
+  const setAppMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiFetch('/api/v1/compliance/applicability', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: appClientId,
+          complianceRuleId: appRuleId,
+          isApplicable: appApplicable,
+          exclusionReason: appReason || null,
+        }),
+      });
+      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
+      return res.json();
+    },
+    onSuccess: () => {
+      setBanner('Client compliance applicability override saved.');
+      setAppOpen(false);
+      setAppReason('');
+      qc.invalidateQueries({ queryKey: ['compliance-applicability'] });
+    },
+    onError: (e: Error) => setErrorMsg(e.message),
+  });
+
   const createFilingMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch('/api/v1/compliance/filings', {
+      const res = await apiFetch('/api/v1/compliance/filings', {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId: nfClientId,
@@ -477,9 +505,24 @@ export const CompliancePage: React.FC = () => {
 
       {tab === 'applicability' && (
         <div className="rounded-xl border border-[#e7e5e4] bg-white p-4 space-y-3">
-          <div className="flex items-center gap-2 text-xs text-[#57534e]">
-            <ShieldAlert className="h-4 w-4 text-[#065f46]" />
-            Client-specific inclusions/exclusions override firm defaults for automated calendar generation.
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534e]">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-[#065f46]" />
+              Client-specific inclusions/exclusions override firm defaults for automated calendar generation.
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAppClientId(clientsQuery.data?.[0]?.id ?? '');
+                  setAppRuleId(rulesQuery.data?.[0]?.id ?? '');
+                  setAppOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#065f46] px-3 py-1.5 font-semibold text-white cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" /> Set Rule Applicability
+              </button>
+            )}
           </div>
           {(appQuery.data ?? []).length === 0 ? (
             <p className="py-6 text-center text-xs text-[#78716c]">
@@ -507,6 +550,39 @@ export const CompliancePage: React.FC = () => {
               </tbody>
             </table>
           )}
+        </div>
+      )}
+
+      {/* Client Applicability Modal */}
+      {appOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
+            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Set Client Compliance Applicability</h2>
+            <div>
+              <label className="block font-medium text-[#57534e]">Client</label>
+              <select value={appClientId} onChange={(e) => setAppClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+                {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium text-[#57534e]">Statutory Rule</label>
+              <select value={appRuleId} onChange={(e) => setAppRuleId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+                {(rulesQuery.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.code} — {r.title}</option>)}
+              </select>
+            </div>
+            <label className="flex items-center gap-2 font-medium text-[#1c1917] cursor-pointer">
+              <input type="checkbox" checked={appApplicable} onChange={(e) => setAppApplicable(e.target.checked)} className="accent-[#065f46]" />
+              Applicable to this client
+            </label>
+            <div>
+              <label className="block font-medium text-[#57534e]">Exclusion / Applicability Note</label>
+              <input value={appReason} onChange={(e) => setAppReason(e.target.value)} placeholder="e.g. Exempt below GST composition threshold" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setAppOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+              <button type="button" onClick={() => setAppMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Save Override</button>
+            </div>
+          </div>
         </div>
       )}
 

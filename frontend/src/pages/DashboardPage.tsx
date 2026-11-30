@@ -6,7 +6,7 @@ import {
   Clock, Download, FileSpreadsheet, IndianRupee, Layers, Lock,
   RefreshCcw, Sparkles, UserCheck,
 } from 'lucide-react';
-import { apiClient, extractProblemMessage } from '@/api/client';
+import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
 import type { components } from '@/api/schema';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatFinancialYear, formatINR } from '@/lib/format';
@@ -180,9 +180,8 @@ const PrincipalsDeskView: React.FC<{
   });
 
   const handleExportSelectedRadar = async () => {
-    const res = await fetch('/api/v1/desk/collections-radar/export', {
+    const res = await apiFetch('/api/v1/desk/collections-radar/export', {
       method: 'POST',
-      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ itemIds: selectedRadarIds }),
     });
