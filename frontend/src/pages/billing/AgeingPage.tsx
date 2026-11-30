@@ -1,7 +1,7 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { apiFetch } from '@/api/client';
+import { apiJson } from '@/api/client';
 import { formatDateIN, formatINR } from '@/lib/format';
 
 interface AgeingReport {
@@ -25,11 +25,7 @@ interface AgeingReport {
 export const AgeingPage: React.FC = () => {
   const { data } = useQuery({
     queryKey: ['billing-ageing'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/billing/ageing');
-      if (!res.ok) throw new Error('Failed to load ageing');
-      return (await res.json()) as AgeingReport;
-    },
+    queryFn: () => apiJson<AgeingReport>('/api/v1/billing/ageing', {}, 'Failed to load ageing'),
   });
 
   const chartData = (data?.buckets ?? []).map((b) => ({

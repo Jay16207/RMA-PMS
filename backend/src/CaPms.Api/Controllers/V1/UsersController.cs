@@ -173,6 +173,23 @@ public class UsersController : ControllerBase
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id && u.FirmId == currentUser.FirmId && u.DeletedAt == null);
         if (user == null) return NotFound();
 
+        if (!string.IsNullOrWhiteSpace(request.Email))
+        {
+            var nextEmail = request.Email.Trim();
+            if (!string.Equals(user.Email, nextEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                var dup = await _db.Users.AnyAsync(u => u.Id != id && u.FirmId == currentUser.FirmId && u.Email == nextEmail && u.DeletedAt == null);
+                if (dup)
+                    return Conflict(new ProblemDetails { Title = "Duplicate Email", Detail = "Another user already uses this email.", Status = 409 });
+
+                var emailRes = await _userManager.SetEmailAsync(user, nextEmail);
+                if (!emailRes.Succeeded)
+                    return BadRequest(new ProblemDetails { Title = "Email Update Failed", Detail = string.Join("; ", emailRes.Errors.Select(e => e.Description)), Status = 400 });
+                await _userManager.SetUserNameAsync(user, nextEmail);
+                user.EmailConfirmed = true;
+            }
+        }
+
         user.FullName = request.FullName ?? user.FullName;
         user.Designation = request.Designation ?? user.Designation;
         user.EmployeeCode = request.EmployeeCode ?? user.EmployeeCode;
@@ -183,6 +200,38 @@ public class UsersController : ControllerBase
 
         await _userManager.UpdateAsync(user);
         return Ok(new MessageResponse("User updated"));
+    }
+
+    [HttpPost("{id:guid}/reset-password")]
+    [RequirePermission(RbacModule.Users, RbacAction.Edit)]
+    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ResetPassword(Guid id, [FromBody] ResetUserPasswordRequestDto request)
+    {
+        var currentUser = await _userManager.GetUserAsync(User);
+        if (currentUser == null) return Unauthorized();
+
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id && u.FirmId == currentUser.FirmId && u.DeletedAt == null);
+        if (user == null) return NotFound();
+
+        var token = await _userManager.GeneratePasswordResetTokenAsync(user);
+        var result = await _userManager.ResetPasswordAsync(user, token, request.NewPassword);
+        if (!result.Succeeded)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Password Reset Failed",
+                Detail = string.Join("; ", result.Errors.Select(e => e.Description)),
+                Status = 400
+            });
+        }
+
+        user.PasswordChangedAt = DateTime.UtcNow;
+        user.UpdatedBy = currentUser.Id;
+        user.UpdatedAt = DateTime.UtcNow;
+        await _userManager.UpdateAsync(user);
+
+        return Ok(new MessageResponse("Password reset successfully"));
     }
 
     [HttpPost("{id:guid}/roles")]

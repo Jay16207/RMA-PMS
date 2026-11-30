@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CalendarClock, CheckCircle2, FileCheck2, Filter, Plus, RefreshCw, ShieldAlert,
 } from 'lucide-react';
-import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
+import { apiClient, apiJson } from '@/api/client';
+import { AlertBanner, Modal } from '@/components/ui/primitives';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -110,34 +111,26 @@ export const CompliancePage: React.FC = () => {
 
   const rulesQuery = useQuery({
     queryKey: ['compliance-rules', typeFilter],
-    queryFn: async () => {
+    queryFn: () => {
       const qs = typeFilter ? `?type=${encodeURIComponent(typeFilter)}` : '';
-      const res = await apiFetch(`/api/v1/compliance/rules${qs}`);
-      if (!res.ok) throw new Error('Failed to load compliance rules');
-      return (await res.json()) as ComplianceRule[];
+      return apiJson<ComplianceRule[]>(`/api/v1/compliance/rules${qs}`, {}, 'Failed to load compliance rules');
     },
   });
 
   const filingsQuery = useQuery({
     queryKey: ['compliance-filings', typeFilter, statusFilter, selectedFy],
-    queryFn: async () => {
+    queryFn: () => {
       const params = new URLSearchParams();
       if (typeFilter) params.set('type', typeFilter);
       if (statusFilter) params.set('status', statusFilter);
       if (selectedFy) params.set('financialYear', selectedFy);
-      const res = await apiFetch(`/api/v1/compliance/filings?${params.toString()}`);
-      if (!res.ok) throw new Error('Failed to load filings');
-      return (await res.json()) as FilingRecord[];
+      return apiJson<FilingRecord[]>(`/api/v1/compliance/filings?${params.toString()}`, {}, 'Failed to load filings');
     },
   });
 
   const appQuery = useQuery({
     queryKey: ['compliance-applicability'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/compliance/applicability');
-      if (!res.ok) throw new Error('Failed to load applicability');
-      return (await res.json()) as ApplicabilityRow[];
-    },
+    queryFn: () => apiJson<ApplicabilityRow[]>('/api/v1/compliance/applicability', {}, 'Failed to load applicability'),
   });
 
   const clientsQuery = useQuery({
@@ -149,11 +142,10 @@ export const CompliancePage: React.FC = () => {
   });
 
   const extendMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!extendRule) throw new Error('No rule selected');
-      const res = await apiFetch(`/api/v1/compliance/rules/${extendRule.id}/extend`, {
+      return apiJson(`/api/v1/compliance/rules/${extendRule.id}/extend`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           financialYear: selectedFy,
           compliancePeriod: extPeriod,
@@ -164,8 +156,6 @@ export const CompliancePage: React.FC = () => {
           propagateToOpenFilingsAndTasks: true,
         }),
       });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
     },
     onSuccess: () => {
       setBanner(`Due-date extension circular recorded for ${extendRule?.code} and propagated to open filings.`);
@@ -178,11 +168,10 @@ export const CompliancePage: React.FC = () => {
   });
 
   const ackMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!ackFiling) throw new Error('No filing selected');
-      const res = await apiFetch(`/api/v1/compliance/filings/${ackFiling.id}/acknowledgement`, {
+      return apiJson(`/api/v1/compliance/filings/${ackFiling.id}/acknowledgement`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: 'Filed',
           acknowledgementNo: ackNo,
@@ -193,8 +182,6 @@ export const CompliancePage: React.FC = () => {
           remarks: ackRemarks || null,
         }),
       });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
     },
     onSuccess: () => {
       setBanner(`Filing acknowledgement ${ackNo} recorded for ${ackFiling?.clientName}.`);
@@ -208,20 +195,16 @@ export const CompliancePage: React.FC = () => {
   });
 
   const setAppMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiFetch('/api/v1/compliance/applicability', {
+    mutationFn: () =>
+      apiJson('/api/v1/compliance/applicability', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId: appClientId,
           complianceRuleId: appRuleId,
           isApplicable: appApplicable,
           exclusionReason: appReason || null,
         }),
-      });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
-    },
+      }),
     onSuccess: () => {
       setBanner('Client compliance applicability override saved.');
       setAppOpen(false);
@@ -232,10 +215,9 @@ export const CompliancePage: React.FC = () => {
   });
 
   const createFilingMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiFetch('/api/v1/compliance/filings', {
+    mutationFn: () =>
+      apiJson('/api/v1/compliance/filings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId: nfClientId,
           complianceRuleId: nfRuleId,
@@ -243,10 +225,7 @@ export const CompliancePage: React.FC = () => {
           compliancePeriod: nfPeriod,
           dueDate: nfDueDate,
         }),
-      });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
-    },
+      }),
     onSuccess: () => {
       setBanner('Scheduled new compliance filing entry.');
       setNewFilingOpen(false);
@@ -292,16 +271,8 @@ export const CompliancePage: React.FC = () => {
         )}
       </div>
 
-      {banner && (
-        <div className="rounded-lg border border-emerald-200 bg-[#ecfdf5] px-4 py-2.5 text-xs font-medium text-[#065f46]">
-          {banner}
-        </div>
-      )}
-      {errorMsg && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
-          {errorMsg}
-        </div>
-      )}
+      <AlertBanner variant="success" message={banner} onDismiss={() => setBanner(null)} />
+      <AlertBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -554,175 +525,155 @@ export const CompliancePage: React.FC = () => {
       )}
 
       {/* Client Applicability Modal */}
-      {appOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Set Client Compliance Applicability</h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Client</label>
-              <select value={appClientId} onChange={(e) => setAppClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Statutory Rule</label>
-              <select value={appRuleId} onChange={(e) => setAppRuleId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                {(rulesQuery.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.code} — {r.title}</option>)}
-              </select>
-            </div>
-            <label className="flex items-center gap-2 font-medium text-[#1c1917] cursor-pointer">
-              <input type="checkbox" checked={appApplicable} onChange={(e) => setAppApplicable(e.target.checked)} className="accent-[#065f46]" />
-              Applicable to this client
-            </label>
-            <div>
-              <label className="block font-medium text-[#57534e]">Exclusion / Applicability Note</label>
-              <input value={appReason} onChange={(e) => setAppReason(e.target.value)} placeholder="e.g. Exempt below GST composition threshold" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setAppOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" onClick={() => setAppMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Save Override</button>
-            </div>
-          </div>
+      <Modal open={appOpen} onClose={() => setAppOpen(false)} title="Set Client Compliance Applicability">
+        <div>
+          <label className="block font-medium text-[#57534e]">Client</label>
+          <select value={appClientId} onChange={(e) => setAppClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+            {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
         </div>
-      )}
+        <div>
+          <label className="block font-medium text-[#57534e]">Statutory Rule</label>
+          <select value={appRuleId} onChange={(e) => setAppRuleId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+            {(rulesQuery.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.code} — {r.title}</option>)}
+          </select>
+        </div>
+        <label className="flex items-center gap-2 font-medium text-[#1c1917] cursor-pointer">
+          <input type="checkbox" checked={appApplicable} onChange={(e) => setAppApplicable(e.target.checked)} className="accent-[#065f46]" />
+          Applicable to this client
+        </label>
+        <div>
+          <label className="block font-medium text-[#57534e]">Exclusion / Applicability Note</label>
+          <input value={appReason} onChange={(e) => setAppReason(e.target.value)} placeholder="e.g. Exempt below GST composition threshold" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setAppOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" onClick={() => setAppMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Save Override</button>
+        </div>
+      </Modal>
 
       {/* Extension Modal */}
-      {extendRule && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">
-              Record Statutory Extension — {extendRule.code}
-            </h2>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <label className="block font-medium text-[#57534e]">Period</label>
-                <input value={extPeriod} onChange={(e) => setExtPeriod(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Circular Ref *</label>
-                <input value={extCircular} onChange={(e) => setExtCircular(e.target.value)} placeholder="CBDT / CBIC Circular No." className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Original Due Date</label>
-                <input type="date" value={extOrigDate} onChange={(e) => setExtOrigDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Revised Due Date *</label>
-                <input type="date" value={extNewDate} onChange={(e) => setExtNewDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-              </div>
-            </div>
-            <div className="text-xs">
-              <label className="block font-medium text-[#57534e]">Notes / Reason</label>
-              <input value={extReason} onChange={(e) => setExtReason(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setExtendRule(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 text-xs font-medium cursor-pointer">
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!extCircular.trim() || extendMutation.isPending}
-                onClick={() => extendMutation.mutate()}
-                className="rounded-lg bg-[#065f46] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
-              >
-                Propagate Extension
-              </button>
-            </div>
+      <Modal open={Boolean(extendRule)} onClose={() => setExtendRule(null)} title={`Record Statutory Extension — ${extendRule?.code ?? ''}`}>
+        <div className="grid grid-cols-2 gap-3 text-xs">
+          <div>
+            <label className="block font-medium text-[#57534e]">Period</label>
+            <input value={extPeriod} onChange={(e) => setExtPeriod(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Circular Ref *</label>
+            <input value={extCircular} onChange={(e) => setExtCircular(e.target.value)} placeholder="CBDT / CBIC Circular No." className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Original Due Date</label>
+            <input type="date" value={extOrigDate} onChange={(e) => setExtOrigDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Revised Due Date *</label>
+            <input type="date" value={extNewDate} onChange={(e) => setExtNewDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
           </div>
         </div>
-      )}
+        <div className="text-xs">
+          <label className="block font-medium text-[#57534e]">Notes / Reason</label>
+          <input value={extReason} onChange={(e) => setExtReason(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setExtendRule(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 text-xs font-medium cursor-pointer">
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!extCircular.trim() || extendMutation.isPending}
+            onClick={() => extendMutation.mutate()}
+            className="rounded-lg bg-[#065f46] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+          >
+            Propagate Extension
+          </button>
+        </div>
+      </Modal>
 
       {/* Acknowledgement Modal */}
-      {ackFiling && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">
-              Record Filing Acknowledgement — {ackFiling.ruleCode}
-            </h2>
-            <p className="text-xs text-[#57534e]">{ackFiling.clientName} • {ackFiling.compliancePeriod}</p>
-            <div className="space-y-2.5 text-xs">
-              <div>
-                <label className="block font-medium text-[#57534e]">ARN / Acknowledgement Number *</label>
-                <input value={ackNo} onChange={(e) => setAckNo(e.target.value)} placeholder="e.g. AA2411260098412" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-medium text-[#57534e]">Challan / BSR No.</label>
-                  <input value={challanNo} onChange={(e) => setChallanNo(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
-                </div>
-                <div>
-                  <label className="block font-medium text-[#57534e]">Tax Paid (INR ₹)</label>
-                  <input type="number" value={taxPaid} onChange={(e) => setTaxPaid(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
-                </div>
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Remarks</label>
-                <input value={ackRemarks} onChange={(e) => setAckRemarks(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-              </div>
+      <Modal
+        open={Boolean(ackFiling)}
+        onClose={() => setAckFiling(null)}
+        title={`Record Filing Acknowledgement — ${ackFiling?.ruleCode ?? ''}`}
+        subtitle={ackFiling ? `${ackFiling.clientName} • ${ackFiling.compliancePeriod}` : undefined}
+      >
+        <div className="space-y-2.5 text-xs">
+          <div>
+            <label className="block font-medium text-[#57534e]">ARN / Acknowledgement Number *</label>
+            <input value={ackNo} onChange={(e) => setAckNo(e.target.value)} placeholder="e.g. AA2411260098412" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-medium text-[#57534e]">Challan / BSR No.</label>
+              <input value={challanNo} onChange={(e) => setChallanNo(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setAckFiling(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 text-xs font-medium cursor-pointer">
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!ackNo.trim() || ackMutation.isPending}
-                onClick={() => ackMutation.mutate()}
-                className="rounded-lg bg-[#065f46] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
-              >
-                Save Acknowledgement
-              </button>
+            <div>
+              <label className="block font-medium text-[#57534e]">Tax Paid (INR ₹)</label>
+              <input type="number" value={taxPaid} onChange={(e) => setTaxPaid(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
             </div>
           </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Remarks</label>
+            <input value={ackRemarks} onChange={(e) => setAckRemarks(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+          </div>
         </div>
-      )}
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setAckFiling(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 text-xs font-medium cursor-pointer">
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!ackNo.trim() || ackMutation.isPending}
+            onClick={() => ackMutation.mutate()}
+            className="rounded-lg bg-[#065f46] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+          >
+            Save Acknowledgement
+          </button>
+        </div>
+      </Modal>
 
       {/* Create Filing Modal */}
-      {newFilingOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Schedule Compliance Return</h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Client</label>
-              <select value={nfClientId} onChange={(e) => setNfClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                {(clientsQuery.data ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Statutory Rule</label>
-              <select value={nfRuleId} onChange={(e) => setNfRuleId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                {(rulesQuery.data ?? []).map((r) => (
-                  <option key={r.id} value={r.id}>{r.code} — {r.title}</option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-medium text-[#57534e]">Period</label>
-                <input value={nfPeriod} onChange={(e) => setNfPeriod(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Due Date</label>
-                <input type="date" value={nfDueDate} onChange={(e) => setNfDueDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setNewFilingOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => createFilingMutation.mutate()}
-                className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer"
-              >
-                Create Schedule
-              </button>
-            </div>
+      <Modal open={newFilingOpen} onClose={() => setNewFilingOpen(false)} title="Schedule Compliance Return">
+        <div>
+          <label className="block font-medium text-[#57534e]">Client</label>
+          <select value={nfClientId} onChange={(e) => setNfClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+            {(clientsQuery.data ?? []).map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block font-medium text-[#57534e]">Statutory Rule</label>
+          <select value={nfRuleId} onChange={(e) => setNfRuleId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+            {(rulesQuery.data ?? []).map((r) => (
+              <option key={r.id} value={r.id}>{r.code} — {r.title}</option>
+            ))}
+          </select>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block font-medium text-[#57534e]">Period</label>
+            <input value={nfPeriod} onChange={(e) => setNfPeriod(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Due Date</label>
+            <input type="date" value={nfDueDate} onChange={(e) => setNfDueDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
           </div>
         </div>
-      )}
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setNewFilingOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => createFilingMutation.mutate()}
+            className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer"
+          >
+            Create Schedule
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 };

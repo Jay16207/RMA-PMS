@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Plus, Shield, X } from 'lucide-react';
+import { KeyRound, Pencil, Plus, Shield, X } from 'lucide-react';
 import { apiClient, extractProblemMessage } from '@/api/client';
 import type { components } from '@/api/schema';
 import { formatDateIN } from '@/lib/format';
@@ -9,7 +9,7 @@ import { DataTable } from '@/components/common/DataTable';
 import { PageHeader } from '@/components/common/PageHeader';
 import { PermissionGate } from '@/components/common/PermissionGate';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { Button, Input, Label, Select } from '@/components/ui/primitives';
+import { AlertBanner, Button, Input, Label, Modal, Select } from '@/components/ui/primitives';
 
 type UserRow = components['schemas']['UserListItemDto'];
 
@@ -19,8 +19,11 @@ export const UsersPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [scopeUser, setScopeUser] = useState<UserRow | null>(null);
+  const [editUser, setEditUser] = useState<UserRow | null>(null);
+  const [resetUser, setResetUser] = useState<UserRow | null>(null);
   const [selectedClientIds, setSelectedClientIds] = useState<string[]>([]);
   const [formErr, setFormErr] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
 
   // Create form state
   const [email, setEmail] = useState('');
@@ -29,6 +32,14 @@ export const UsersPage: React.FC = () => {
   const [employeeCode, setEmployeeCode] = useState('');
   const [designation, setDesignation] = useState('');
   const [selectedRole, setSelectedRole] = useState('EmployeeArticle');
+
+  // Edit / Reset form state
+  const [editEmail, setEditEmail] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editDesig, setEditDesig] = useState('');
+  const [editRole, setEditRole] = useState('EmployeeArticle');
+  const [editActive, setEditActive] = useState(true);
+  const [newPassword, setNewPassword] = useState('');
 
   const { data, isLoading } = useQuery({
     queryKey: ['users', page, search],
@@ -85,14 +96,73 @@ export const UsersPage: React.FC = () => {
       if (error) throw error;
     },
     onSuccess: () => {
+      setBanner('Client scopes updated.');
       setScopeUser(null);
     },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async () => {
+      if (!editUser) return;
+      const { error } = await apiClient.PUT('/api/v1/users/{id}', {
+        params: { path: { id: editUser.id } },
+        body: {
+          email: editEmail.trim(),
+          fullName: editName.trim(),
+          designation: editDesig.trim() || null,
+          isActive: editActive,
+        },
+      });
+      if (error) throw error;
+      if (editRole && !editUser.roles.includes(editRole)) {
+        const { error: roleErr } = await apiClient.POST('/api/v1/users/{id}/roles', {
+          params: { path: { id: editUser.id } },
+          body: { roles: [editRole] },
+        });
+        if (roleErr) throw roleErr;
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+      setBanner(`Updated account for ${editEmail}.`);
+      setFormErr(null);
+      setEditUser(null);
+    },
+    onError: (err) => setFormErr(extractProblemMessage(err, 'Failed to update user.')),
+  });
+
+  const resetPwMutation = useMutation({
+    mutationFn: async () => {
+      if (!resetUser) return;
+      const { error } = await apiClient.POST('/api/v1/users/{id}/reset-password', {
+        params: { path: { id: resetUser.id } },
+        body: { newPassword },
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setBanner(`Password updated for ${resetUser?.email}.`);
+      setFormErr(null);
+      setNewPassword('');
+      setResetUser(null);
+    },
+    onError: (err) => setFormErr(extractProblemMessage(err, 'Failed to reset password.')),
   });
 
   const openScopeModal = async (u: UserRow) => {
     setScopeUser(u);
     const { data: detail } = await apiClient.GET('/api/v1/users/{id}', { params: { path: { id: u.id } } });
     setSelectedClientIds(detail?.scopedClientIds ?? []);
+  };
+
+  const openEditModal = (u: UserRow) => {
+    setFormErr(null);
+    setEditUser(u);
+    setEditEmail(u.email);
+    setEditName(u.fullName);
+    setEditDesig(u.designation ?? '');
+    setEditRole(u.roles[0] ?? 'EmployeeArticle');
+    setEditActive(u.isActive);
   };
 
   const columns: ColumnDef<UserRow, unknown>[] = [
@@ -123,14 +193,34 @@ export const UsersPage: React.FC = () => {
     },
     {
       id: 'actions',
-      header: 'Client Scope',
+      header: 'Actions',
       cell: ({ row }) => (
-        <PermissionGate module="Users" action="Assign">
-          <Button variant="outline" size="sm" onClick={() => openScopeModal(row.original)}>
-            <Shield className="h-3.5 w-3.5" />
-            Scope
-          </Button>
-        </PermissionGate>
+        <div className="flex items-center gap-1.5">
+          <PermissionGate module="Users" action="Edit">
+            <Button variant="outline" size="sm" onClick={() => openEditModal(row.original)}>
+              <Pencil className="h-3.5 w-3.5" />
+              Edit
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setFormErr(null);
+                setNewPassword('');
+                setResetUser(row.original);
+              }}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              Password
+            </Button>
+          </PermissionGate>
+          <PermissionGate module="Users" action="Assign">
+            <Button variant="outline" size="sm" onClick={() => openScopeModal(row.original)}>
+              <Shield className="h-3.5 w-3.5" />
+              Scope
+            </Button>
+          </PermissionGate>
+        </div>
       ),
     },
   ];
@@ -160,6 +250,10 @@ export const UsersPage: React.FC = () => {
           }}
           className="max-w-sm"
         />
+      </div>
+
+      <div className="mb-4">
+        <AlertBanner variant="success" message={banner} onDismiss={() => setBanner(null)} />
       </div>
 
       <DataTable
@@ -234,6 +328,67 @@ export const UsersPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Edit User Modal */}
+      <Modal open={Boolean(editUser)} onClose={() => setEditUser(null)} title={`Edit User — ${editUser?.fullName ?? ''}`}>
+        <AlertBanner variant="error" message={formErr} />
+        <form onSubmit={(e) => { e.preventDefault(); updateMutation.mutate(); }} className="space-y-3">
+          <div>
+            <Label>Work Email</Label>
+            <Input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} required />
+          </div>
+          <div>
+            <Label>Full Name</Label>
+            <Input value={editName} onChange={(e) => setEditName(e.target.value)} required />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Designation</Label>
+              <Input value={editDesig} onChange={(e) => setEditDesig(e.target.value)} />
+            </div>
+            <div>
+              <Label>Role</Label>
+              <Select value={editRole} onChange={(e) => setEditRole(e.target.value)}>
+                {(rolesData ?? []).map((r) => (
+                  <option key={r.id} value={r.name}>{r.name}</option>
+                ))}
+              </Select>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#1c1917] cursor-pointer">
+            <input type="checkbox" checked={editActive} onChange={(e) => setEditActive(e.target.checked)} className="accent-[#065f46]" />
+            Account Active (uncheck to disable sign-in)
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setEditUser(null)}>Cancel</Button>
+            <Button type="submit" disabled={updateMutation.isPending}>
+              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Admin Reset Password Modal */}
+      <Modal
+        open={Boolean(resetUser)}
+        onClose={() => setResetUser(null)}
+        title={`Reset Password — ${resetUser?.fullName ?? ''}`}
+        subtitle={`Email: ${resetUser?.email ?? ''}`}
+      >
+        <AlertBanner variant="error" message={formErr} />
+        <form onSubmit={(e) => { e.preventDefault(); resetPwMutation.mutate(); }} className="space-y-3">
+          <div>
+            <Label>New Password (min 10 chars in Production, upper/lower/digit/symbol)</Label>
+            <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setResetUser(null)}>Cancel</Button>
+            <Button type="submit" disabled={!newPassword || resetPwMutation.isPending}>
+              {resetPwMutation.isPending ? 'Updating...' : 'Update Password'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Client Scope Modal */}
       {scopeUser && (

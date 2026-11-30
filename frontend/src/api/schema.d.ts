@@ -5115,6 +5115,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{id}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ResetUserPasswordRequestDto"];
+                    "text/json": components["schemas"]["ResetUserPasswordRequestDto"];
+                    "application/*+json": components["schemas"]["ResetUserPasswordRequestDto"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["MessageResponse"];
+                        "application/json": components["schemas"]["MessageResponse"];
+                        "text/json": components["schemas"]["MessageResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ProblemDetails"];
+                        "application/json": components["schemas"]["ProblemDetails"];
+                        "text/json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{id}/roles": {
         parameters: {
             query?: never;
@@ -6727,6 +6783,9 @@ export interface components {
             reason: string;
             targetStatus?: components["schemas"]["TaskStatusEnum"];
         };
+        ResetUserPasswordRequestDto: {
+            newPassword: string;
+        };
         ReviewCycleDto: {
             /** Format: uuid */
             id: string;
@@ -7175,6 +7234,7 @@ export interface components {
             filingPortalReference?: null | string;
         };
         UpdateUserRequestDto: {
+            email?: null | string;
             fullName?: null | string;
             designation?: null | string;
             employeeCode?: null | string;

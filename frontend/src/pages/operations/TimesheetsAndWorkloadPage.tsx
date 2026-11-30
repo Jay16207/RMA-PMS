@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Plus, Send, Trash2, XCircle } from 'lucide-react';
-import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
+import { apiClient, apiJson } from '@/api/client';
+import { AlertBanner } from '@/components/ui/primitives';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -42,11 +43,7 @@ export const TimesheetsPage: React.FC = () => {
 
   const tsQuery = useQuery({
     queryKey: ['timesheets'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/timesheets');
-      if (!res.ok) throw new Error('Failed to load timesheets');
-      return (await res.json()) as TimesheetItem[];
-    },
+    queryFn: () => apiJson<TimesheetItem[]>('/api/v1/timesheets', {}, 'Failed to load timesheets'),
   });
 
   const clientsQuery = useQuery({
@@ -58,16 +55,13 @@ export const TimesheetsPage: React.FC = () => {
   });
 
   const saveMutation = useMutation({
-    mutationFn: async (submit: boolean) => {
+    mutationFn: (submit: boolean) => {
       const fallbackClientId = clientsQuery.data?.[0]?.id ?? '';
       const cleaned = rows.map((r) => ({ ...r, clientId: r.clientId || fallbackClientId }));
-      const res = await apiFetch('/api/v1/timesheets', {
+      return apiJson<TimesheetItem>('/api/v1/timesheets', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ weekStartDate: weekStart, submitForApproval: submit, entries: cleaned }),
       });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
     },
     onSuccess: (ts) => {
       setBanner(`Timesheet saved (${ts.status}) — ${ts.totalHours}h total.`);
@@ -78,21 +72,21 @@ export const TimesheetsPage: React.FC = () => {
   });
 
   const reviewMutation = useMutation({
-    mutationFn: async ({ id, approve }: { id: string; approve: boolean }) => {
-      const res = await apiFetch(`/api/v1/timesheets/${id}/review`, {
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
+      apiJson(`/api/v1/timesheets/${id}/review`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ approve, remarks: approve ? 'Approved' : 'Please revise time allocation' }),
-      });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
-    },
+      }),
     onSuccess: () => {
       setBanner('Timesheet review status updated and synced with task actual hours.');
       qc.invalidateQueries({ queryKey: ['timesheets'] });
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
+
+  const updateRow = (idx: number, patch: Partial<TimesheetEntryRow>) => {
+    setRows((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  };
 
   return (
     <div className="space-y-6">
@@ -101,8 +95,8 @@ export const TimesheetsPage: React.FC = () => {
         <p className="mt-1 text-sm text-[#57534e]">Log weekly billable &amp; non-billable hours against clients/tasks with Manager/Partner approval.</p>
       </div>
 
-      {banner && <div className="rounded-lg border border-emerald-200 bg-[#ecfdf5] px-4 py-2.5 text-xs font-medium text-[#065f46]">{banner}</div>}
-      {errorMsg && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">{errorMsg}</div>}
+      <AlertBanner variant="success" message={banner} onDismiss={() => setBanner(null)} />
+      <AlertBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
 
       {/* Weekly Entry Builder */}
       <div className="rounded-xl border border-[#e7e5e4] bg-white p-5 space-y-3 text-xs">
@@ -125,18 +119,18 @@ export const TimesheetsPage: React.FC = () => {
             <div key={i} className="grid grid-cols-12 gap-2 items-center rounded-lg border border-[#e7e5e4] bg-[#faf8f5] p-2">
               <select
                 value={r.clientId || clientsQuery.data?.[0]?.id || ''}
-                onChange={(e) => { const n = [...rows]; n[i].clientId = e.target.value; setRows(n); }}
+                onChange={(e) => updateRow(i, { clientId: e.target.value })}
                 className="col-span-3 h-8 rounded border border-[#d6d3d1] bg-white px-2"
               >
                 {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
-              <input type="date" value={r.workDate} onChange={(e) => { const n = [...rows]; n[i].workDate = e.target.value; setRows(n); }} className="col-span-2 h-8 rounded border border-[#d6d3d1] bg-white px-2" />
-              <input type="number" step="0.5" value={r.hours} onChange={(e) => { const n = [...rows]; n[i].hours = Number(e.target.value); setRows(n); }} className="col-span-1 h-8 rounded border border-[#d6d3d1] bg-white px-2 text-right font-mono" />
+              <input type="date" value={r.workDate} onChange={(e) => updateRow(i, { workDate: e.target.value })} className="col-span-2 h-8 rounded border border-[#d6d3d1] bg-white px-2" />
+              <input type="number" step="0.5" value={r.hours} onChange={(e) => updateRow(i, { hours: Number(e.target.value) })} className="col-span-1 h-8 rounded border border-[#d6d3d1] bg-white px-2 text-right font-mono" />
               <label className="col-span-2 flex items-center justify-center gap-1 font-medium cursor-pointer">
-                <input type="checkbox" checked={r.isBillable} onChange={(e) => { const n = [...rows]; n[i].isBillable = e.target.checked; setRows(n); }} className="accent-[#065f46]" />
+                <input type="checkbox" checked={r.isBillable} onChange={(e) => updateRow(i, { isBillable: e.target.checked })} className="accent-[#065f46]" />
                 Billable
               </label>
-              <input value={r.description} onChange={(e) => { const n = [...rows]; n[i].description = e.target.value; setRows(n); }} placeholder="Work done..." className="col-span-3 h-8 rounded border border-[#d6d3d1] bg-white px-2" />
+              <input value={r.description} onChange={(e) => updateRow(i, { description: e.target.value })} placeholder="Work done..." className="col-span-3 h-8 rounded border border-[#d6d3d1] bg-white px-2" />
               <button type="button" onClick={() => rows.length > 1 && setRows(rows.filter((_, idx) => idx !== i))} className="col-span-1 flex justify-center text-[#78716c] hover:text-red-600 cursor-pointer">
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -219,10 +213,8 @@ export const TimesheetsPage: React.FC = () => {
 export const WorkloadPage: React.FC = () => {
   const { data } = useQuery({
     queryKey: ['reports-workload'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/reports/workload');
-      if (!res.ok) throw new Error('Failed to load workload');
-      return (await res.json()) as {
+    queryFn: () =>
+      apiJson<{
         employeeUserId: string;
         employeeName: string;
         designation: string;
@@ -235,8 +227,7 @@ export const WorkloadPage: React.FC = () => {
         loggedActualHours: number | string;
         weeklyCapacityHours: number | string;
         utilizationPercent: number | string;
-      }[];
-    },
+      }[]>('/api/v1/reports/workload', {}, 'Failed to load workload'),
   });
 
   return (

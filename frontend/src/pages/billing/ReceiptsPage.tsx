@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, Banknote, FileDown, Plus, Undo2 } from 'lucide-react';
-import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
+import { ArrowRightLeft, FileDown, Plus, Undo2 } from 'lucide-react';
+import { apiClient, apiJson, downloadFile } from '@/api/client';
+import { AlertBanner, Modal } from '@/components/ui/primitives';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 
@@ -58,11 +59,7 @@ export const ReceiptsPage: React.FC = () => {
 
   const receiptsQuery = useQuery({
     queryKey: ['billing-receipts'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/billing/receipts');
-      if (!res.ok) throw new Error('Failed to load receipts');
-      return (await res.json()) as ReceiptDto[];
-    },
+    queryFn: () => apiJson<ReceiptDto[]>('/api/v1/billing/receipts', {}, 'Failed to load receipts'),
   });
 
   const clientsQuery = useQuery({
@@ -78,9 +75,7 @@ export const ReceiptsPage: React.FC = () => {
     queryKey: ['client-open-invoices', activeClientForInvoices],
     enabled: !!activeClientForInvoices && (open || !!allocTarget),
     queryFn: async () => {
-      const res = await apiFetch(`/api/v1/billing/invoices?clientId=${activeClientForInvoices}`);
-      if (!res.ok) return [];
-      const list = (await res.json()) as InvoiceMini[];
+      const list = await apiJson<InvoiceMini[]>(`/api/v1/billing/invoices?clientId=${activeClientForInvoices}`).catch(() => []);
       return list.filter((i) => Number(i.balanceAmount) > 0);
     },
   });
@@ -92,13 +87,12 @@ export const ReceiptsPage: React.FC = () => {
   const remaining = Math.max(0, (Number(amount) || 0) - allocTotal);
 
   const createMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       const allocations = Object.entries(allocMap)
         .filter(([, v]) => Number(v) > 0)
         .map(([invoiceId, v]) => ({ invoiceId, amount: Number(v) }));
-      const res = await apiFetch('/api/v1/billing/receipts', {
+      return apiJson<ReceiptDto>('/api/v1/billing/receipts', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId,
           amount: Number(amount),
@@ -109,8 +103,6 @@ export const ReceiptsPage: React.FC = () => {
           allocations,
         }),
       });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
     },
     onSuccess: (rec) => {
       setBanner(`Receipt ${rec.receiptNumber} recorded (${formatINR(rec.amount)}).`);
@@ -124,18 +116,15 @@ export const ReceiptsPage: React.FC = () => {
   });
 
   const allocateExistingMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!allocTarget) throw new Error('No receipt selected');
       const allocations = Object.entries(advAllocMap)
         .filter(([, v]) => Number(v) > 0)
         .map(([invoiceId, v]) => ({ invoiceId, amount: Number(v) }));
-      const res = await apiFetch(`/api/v1/billing/receipts/${allocTarget.id}/allocate`, {
+      return apiJson<ReceiptDto>(`/api/v1/billing/receipts/${allocTarget.id}/allocate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ allocations }),
       });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
     },
     onSuccess: (rec) => {
       setBanner(`Allocated funds from ${rec.receiptNumber}. Remaining unallocated: ${formatINR(rec.unallocatedAmount)}.`);
@@ -149,15 +138,12 @@ export const ReceiptsPage: React.FC = () => {
   });
 
   const refundMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!refundTarget) throw new Error('No receipt selected');
-      const res = await apiFetch(`/api/v1/billing/receipts/${refundTarget.id}/refund`, {
+      return apiJson<ReceiptDto>(`/api/v1/billing/receipts/${refundTarget.id}/refund`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refundAmount: Number(refundAmount), reason: refundReason }),
       });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
     },
     onSuccess: (rec) => {
       setBanner(`Recorded refund of ${formatINR(refundAmount)} on ${rec.receiptNumber}.`);
@@ -169,16 +155,10 @@ export const ReceiptsPage: React.FC = () => {
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
-  const downloadStatement = async (cId: string) => {
-    const res = await apiFetch(`/api/v1/billing/clients/${cId}/statement-pdf`);
-    if (!res.ok) return setErrorMsg('Statement export failed.');
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'client-statement.pdf';
-    a.click();
-    URL.revokeObjectURL(url);
+  const downloadStatement = (cId: string) => {
+    downloadFile(`/api/v1/billing/clients/${cId}/statement-pdf`, 'client-statement.pdf').catch(() =>
+      setErrorMsg('Statement export failed.'),
+    );
   };
 
   return (
@@ -204,8 +184,8 @@ export const ReceiptsPage: React.FC = () => {
         )}
       </div>
 
-      {banner && <div className="rounded-lg border border-emerald-200 bg-[#ecfdf5] px-4 py-2.5 text-xs font-medium text-[#065f46]">{banner}</div>}
-      {errorMsg && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">{errorMsg}</div>}
+      <AlertBanner variant="success" message={banner} onDismiss={() => setBanner(null)} />
+      <AlertBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
 
       <div className="overflow-x-auto rounded-xl border border-[#e7e5e4] bg-white">
         <table className="min-w-full divide-y divide-[#e7e5e4] text-left text-xs">
@@ -272,142 +252,133 @@ export const ReceiptsPage: React.FC = () => {
       </div>
 
       {/* New Receipt Modal */}
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="flex items-center gap-2 font-serif text-lg font-semibold text-[#1c1917]">
-              <Banknote className="h-4 w-4 text-[#065f46]" /> Record Receipt &amp; Allocate
-            </h2>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-medium text-[#57534e]">Client</label>
-                <select value={clientId} onChange={(e) => { setClientId(e.target.value); setAllocMap({}); }} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                  {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Amount Received (INR ₹)</label>
-                <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Mode</label>
-                <select value={mode} onChange={(e) => setMode(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                  <option value="BankTransfer">NEFT / RTGS / IMPS</option>
-                  <option value="UPI">UPI</option>
-                  <option value="Cheque">Cheque</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Reference / UTR</label>
-                <input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder="UTR / Chq No." className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-medium text-[#57534e]">Bank Account</label>
-              <input value={bankName} onChange={(e) => setBankName(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-
-            <div className="rounded-lg border border-[#e7e5e4] bg-[#faf8f5] p-3 space-y-2">
-              <div className="flex justify-between font-semibold">
-                <span>Allocate Against Open Invoices</span>
-                <span className="font-mono text-[#065f46]">Unallocated Advance: {formatINR(remaining)}</span>
-              </div>
-              {(openInvoicesQuery.data ?? []).length === 0 ? (
-                <p className="text-[11px] text-[#78716c]">No open invoices for this client; receipt will be recorded as Client Advance.</p>
-              ) : (
-                (openInvoicesQuery.data ?? []).map((inv) => (
-                  <div key={inv.id} className="flex items-center justify-between gap-3">
-                    <div>
-                      <span className="font-mono font-semibold">{inv.invoiceNumber}</span>
-                      <span className="ml-2 text-[#78716c]">Due: {formatINR(inv.balanceAmount)}</span>
-                    </div>
-                    <input
-                      type="number"
-                      value={allocMap[inv.id] ?? ''}
-                      onChange={(e) => setAllocMap({ ...allocMap, [inv.id]: e.target.value })}
-                      placeholder="0.00"
-                      className="h-8 w-28 rounded border border-[#d6d3d1] bg-white px-2 text-right font-mono"
-                    />
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button
-                type="button"
-                disabled={allocTotal > (Number(amount) || 0) || createMutation.isPending}
-                onClick={() => createMutation.mutate()}
-                className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
-              >
-                Save Receipt
-              </button>
-            </div>
+      <Modal open={open} onClose={() => setOpen(false)} title="Record Receipt & Allocate" maxWidthClass="max-w-lg">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block font-medium text-[#57534e]">Client</label>
+            <select value={clientId} onChange={(e) => { setClientId(e.target.value); setAllocMap({}); }} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+              {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Amount Received (INR ₹)</label>
+            <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Mode</label>
+            <select value={mode} onChange={(e) => setMode(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+              <option value="BankTransfer">NEFT / RTGS / IMPS</option>
+              <option value="UPI">UPI</option>
+              <option value="Cheque">Cheque</option>
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Reference / UTR</label>
+            <input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder="UTR / Chq No." className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
           </div>
         </div>
-      )}
+
+        <div>
+          <label className="block font-medium text-[#57534e]">Bank Account</label>
+          <input value={bankName} onChange={(e) => setBankName(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+
+        <div className="rounded-lg border border-[#e7e5e4] bg-[#faf8f5] p-3 space-y-2">
+          <div className="flex justify-between font-semibold">
+            <span>Allocate Against Open Invoices</span>
+            <span className="font-mono text-[#065f46]">Unallocated Advance: {formatINR(remaining)}</span>
+          </div>
+          {(openInvoicesQuery.data ?? []).length === 0 ? (
+            <p className="text-[11px] text-[#78716c]">No open invoices for this client; receipt will be recorded as Client Advance.</p>
+          ) : (
+            (openInvoicesQuery.data ?? []).map((inv) => (
+              <div key={inv.id} className="flex items-center justify-between gap-3">
+                <div>
+                  <span className="font-mono font-semibold">{inv.invoiceNumber}</span>
+                  <span className="ml-2 text-[#78716c]">Due: {formatINR(inv.balanceAmount)}</span>
+                </div>
+                <input
+                  type="number"
+                  value={allocMap[inv.id] ?? ''}
+                  onChange={(e) => setAllocMap({ ...allocMap, [inv.id]: e.target.value })}
+                  placeholder="0.00"
+                  className="h-8 w-28 rounded border border-[#d6d3d1] bg-white px-2 text-right font-mono"
+                />
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button
+            type="button"
+            disabled={allocTotal > (Number(amount) || 0) || createMutation.isPending}
+            onClick={() => createMutation.mutate()}
+            className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
+          >
+            Save Receipt
+          </button>
+        </div>
+      </Modal>
 
       {/* Allocate Existing Advance Modal */}
-      {allocTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Allocate Unallocated Advance — {allocTarget.receiptNumber}</h2>
-            <p className="text-[#57534e]">Available to allocate: <strong className="font-mono text-[#065f46]">{formatINR(allocTarget.unallocatedAmount)}</strong></p>
-            <div className="space-y-2 max-h-64 overflow-y-auto">
-              {(openInvoicesQuery.data ?? []).length === 0 ? (
-                <p className="text-[#78716c]">No open invoices found for {allocTarget.clientName}.</p>
-              ) : (
-                (openInvoicesQuery.data ?? []).map((inv) => (
-                  <div key={inv.id} className="flex items-center justify-between gap-2 rounded border border-[#e7e5e4] p-2">
-                    <div>
-                      <div className="font-mono font-semibold">{inv.invoiceNumber}</div>
-                      <div className="text-[11px] text-[#78716c]">Due: {formatINR(inv.balanceAmount)}</div>
-                    </div>
-                    <input
-                      type="number"
-                      value={advAllocMap[inv.id] ?? ''}
-                      onChange={(e) => setAdvAllocMap({ ...advAllocMap, [inv.id]: e.target.value })}
-                      placeholder="0.00"
-                      className="h-8 w-28 rounded border border-[#d6d3d1] px-2 text-right font-mono"
-                    />
-                  </div>
-                ))
-              )}
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setAllocTarget(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" disabled={allocateExistingMutation.isPending} onClick={() => allocateExistingMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">
-                Apply Allocation
-              </button>
-            </div>
-          </div>
+      <Modal
+        open={Boolean(allocTarget)}
+        onClose={() => setAllocTarget(null)}
+        title={`Allocate Unallocated Advance — ${allocTarget?.receiptNumber ?? ''}`}
+      >
+        <p className="text-[#57534e]">Available to allocate: <strong className="font-mono text-[#065f46]">{formatINR(allocTarget?.unallocatedAmount)}</strong></p>
+        <div className="space-y-2 max-h-64 overflow-y-auto">
+          {(openInvoicesQuery.data ?? []).length === 0 ? (
+            <p className="text-[#78716c]">No open invoices found for {allocTarget?.clientName}.</p>
+          ) : (
+            (openInvoicesQuery.data ?? []).map((inv) => (
+              <div key={inv.id} className="flex items-center justify-between gap-2 rounded border border-[#e7e5e4] p-2">
+                <div>
+                  <div className="font-mono font-semibold">{inv.invoiceNumber}</div>
+                  <div className="text-[11px] text-[#78716c]">Due: {formatINR(inv.balanceAmount)}</div>
+                </div>
+                <input
+                  type="number"
+                  value={advAllocMap[inv.id] ?? ''}
+                  onChange={(e) => setAdvAllocMap({ ...advAllocMap, [inv.id]: e.target.value })}
+                  placeholder="0.00"
+                  className="h-8 w-28 rounded border border-[#d6d3d1] px-2 text-right font-mono"
+                />
+              </div>
+            ))
+          )}
         </div>
-      )}
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setAllocTarget(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" disabled={allocateExistingMutation.isPending} onClick={() => allocateExistingMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">
+            Apply Allocation
+          </button>
+        </div>
+      </Modal>
 
       {/* Refund Advance Modal */}
-      {refundTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Refund Client Advance — {refundTarget.receiptNumber}</h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Refund Amount (Max {formatINR(refundTarget.unallocatedAmount)})</label>
-              <input type="number" value={refundAmount} onChange={(e) => setRefundAmount(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Refund Reference / Reason *</label>
-              <input value={refundReason} onChange={(e) => setRefundReason(e.target.value)} placeholder="NEFT refund reference / client request" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setRefundTarget(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" disabled={!refundReason.trim() || refundMutation.isPending} onClick={() => refundMutation.mutate()} className="rounded-lg bg-rose-700 px-4 py-1.5 font-semibold text-white cursor-pointer">
-                Confirm Refund
-              </button>
-            </div>
-          </div>
+      <Modal
+        open={Boolean(refundTarget)}
+        onClose={() => setRefundTarget(null)}
+        title={`Refund Client Advance — ${refundTarget?.receiptNumber ?? ''}`}
+      >
+        <div>
+          <label className="block font-medium text-[#57534e]">Refund Amount (Max {formatINR(refundTarget?.unallocatedAmount)})</label>
+          <input type="number" value={refundAmount} onChange={(e) => setRefundAmount(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
         </div>
-      )}
+        <div>
+          <label className="block font-medium text-[#57534e]">Refund Reference / Reason *</label>
+          <input value={refundReason} onChange={(e) => setRefundReason(e.target.value)} placeholder="NEFT refund reference / client request" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setRefundTarget(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" disabled={!refundReason.trim() || refundMutation.isPending} onClick={() => refundMutation.mutate()} className="rounded-lg bg-rose-700 px-4 py-1.5 font-semibold text-white cursor-pointer">
+            Confirm Refund
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 };

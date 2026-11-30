@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -6,14 +6,18 @@ import {
   Clock, Download, FileSpreadsheet, IndianRupee, Layers, Lock,
   RefreshCcw, Sparkles, UserCheck,
 } from 'lucide-react';
-import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
+import { apiClient, downloadFile, extractProblemMessage } from '@/api/client';
 import type { components } from '@/api/schema';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatFinancialYear, formatINR } from '@/lib/format';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { AssignWorkModal } from '@/components/tasks/AssignWorkModal';
-import { Button, Card, Input, Label, Select } from '@/components/ui/primitives';
+import { AlertBanner, Button, Card, Input, Label, Select } from '@/components/ui/primitives';
+
+const FinanceDashboardView = lazy(() =>
+  import('@/pages/billing/FeesAndFinancePage').then((m) => ({ default: m.FinanceDashboardPage })),
+);
 
 type TaskRow = components['schemas']['TaskListItemDto'];
 type TaskStatus = components['schemas']['TaskStatusEnum'];
@@ -25,7 +29,14 @@ export const DashboardPage: React.FC = () => {
   if (isPrincipalDesk) {
     return <PrincipalsDeskView user={user} selectedFy={selectedFy} hasPermission={hasPermission} />;
   }
-  return <LimitedEmployeeDeskView user={user} selectedFy={selectedFy} />;
+  if (!hasPermission('Tasks', 'View') && hasPermission('Invoices', 'View')) {
+    return (
+      <Suspense fallback={<div className="py-10 text-center text-xs text-[#57534e]">Loading finance desk...</div>}>
+        <FinanceDashboardView />
+      </Suspense>
+    );
+  }
+  return <LimitedEmployeeDeskView user={user} selectedFy={selectedFy} hasPermission={hasPermission} />;
 };
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -180,19 +191,15 @@ const PrincipalsDeskView: React.FC<{
   });
 
   const handleExportSelectedRadar = async () => {
-    const res = await apiFetch('/api/v1/desk/collections-radar/export', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ itemIds: selectedRadarIds }),
-    });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `collection-radar-${new Date().toISOString().slice(0, 10)}.xlsx`;
-    a.click();
-    URL.revokeObjectURL(url);
+    await downloadFile(
+      '/api/v1/desk/collections-radar/export',
+      `collection-radar-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itemIds: selectedRadarIds }),
+      },
+    ).catch(() => undefined);
   };
 
   const openFlexibleBillingForTask = (t: TaskRow) => {
@@ -208,11 +215,14 @@ const PrincipalsDeskView: React.FC<{
   const gstAmount = Math.round(feeNum * 0.18 * 100) / 100;
   const totalWithGst = feeNum + gstAmount;
 
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+
   return (
     <div>
       <PageHeader
         title="Principal's Desk"
-        subtitle={`Good afternoon, ${user?.fullName ?? 'Partner'} • ${formatFinancialYear(selectedFy)} • Practice Control & Speed Flows`}
+        subtitle={`${greeting}, ${user?.fullName ?? 'Partner'} • ${formatFinancialYear(selectedFy)} • Practice Control & Speed Flows`}
         actions={
           <div className="flex items-center gap-2">
             <Button size="sm" onClick={() => setAssignModalOpen(true)}>
@@ -658,24 +668,30 @@ const PrincipalsDeskView: React.FC<{
 const LimitedEmployeeDeskView: React.FC<{
   user: ReturnType<typeof useAuth>['user'];
   selectedFy: string;
-}> = ({ user, selectedFy }) => {
+  hasPermission: ReturnType<typeof useAuth>['hasPermission'];
+}> = ({ user, selectedFy, hasPermission }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const canViewTasks = hasPermission('Tasks', 'View');
+  const canViewClients = hasPermission('Clients', 'View');
 
   const { data: empDash } = useQuery({
     queryKey: ['tasks', 'employee-dashboard'],
     queryFn: async () => (await apiClient.GET('/api/v1/tasks/dashboard/employee')).data,
+    enabled: canViewTasks,
   });
 
   const { data: scopedClients } = useQuery({
     queryKey: ['clients', 'scoped-count'],
     queryFn: async () => (await apiClient.GET('/api/v1/clients', { params: { query: { page: 1, pageSize: 5 } } })).data,
+    enabled: canViewClients,
   });
 
   const { data: myTasksRes } = useQuery({
     queryKey: ['tasks', 'my-open-list', selectedFy],
     queryFn: async () =>
       (await apiClient.GET('/api/v1/tasks', { params: { query: { page: 1, pageSize: 50, financialYear: selectedFy } } })).data,
+    enabled: canViewTasks,
   });
 
   const [deskNotice, setDeskNotice] = useState<string | null>(null);
@@ -719,14 +735,7 @@ const LimitedEmployeeDeskView: React.FC<{
         }
       />
 
-      {deskNotice && (
-        <div className="mb-4 flex items-center justify-between rounded-md border border-[#065f46]/30 bg-[#ecfdf5] px-4 py-2.5 text-xs font-medium text-[#065f46]">
-          <span>{deskNotice}</span>
-          <button type="button" onClick={() => setDeskNotice(null)} className="ml-3 underline cursor-pointer">
-            Dismiss
-          </button>
-        </div>
-      )}
+      <AlertBanner variant="success" message={deskNotice} onDismiss={() => setDeskNotice(null)} />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Card className="p-4">

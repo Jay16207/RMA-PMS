@@ -24,8 +24,11 @@ export function subscribeForbidden(listener: ForbiddenListener): () => void {
 async function handleResponseStatus(response: Response, requestUrl: string): Promise<void> {
   if (response.status === 401) {
     const pathname = new URL(requestUrl, window.location.origin).pathname;
-    const isAuthCheck = pathname === '/api/v1/auth/me' || pathname === '/api/v1/auth/login';
-    if (!isAuthCheck && window.location.pathname !== '/login') {
+    const isAuthFlow =
+      pathname === '/api/v1/auth/me' ||
+      pathname === '/api/v1/auth/login' ||
+      pathname === '/api/v1/auth/mfa/verify';
+    if (!isAuthFlow && window.location.pathname !== '/login') {
       window.location.assign('/login');
     }
   } else if (response.status === 403) {
@@ -55,14 +58,51 @@ export const apiClient = createClient<paths>({
 
 apiClient.use(authMiddleware);
 
+export function resolveApiUrl(path: string): string {
+  return path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
+}
+
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const target = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
+  const target = resolveApiUrl(path);
   const response = await fetch(target, {
     ...init,
     credentials: 'include',
   });
   await handleResponseStatus(response, target);
   return response;
+}
+
+export async function apiJson<T>(path: string, init: RequestInit = {}, fallbackError = 'Request failed'): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const res = await apiFetch(path, { ...init, headers });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new Error(extractProblemMessage(errBody, `${fallbackError} (${res.status})`));
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export async function downloadFile(path: string, filename: string, init?: RequestInit): Promise<void> {
+  const res = await apiFetch(path, init);
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new Error(extractProblemMessage(errBody, 'Download failed or access denied.'));
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function openApiPath(path: string): void {
+  window.open(resolveApiUrl(path), '_blank', 'noopener');
 }
 
 export function extractProblemMessage(error: unknown, fallback = 'Request failed'): string {

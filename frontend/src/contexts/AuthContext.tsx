@@ -35,10 +35,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const { data: user, isLoading, refetch } = useQuery({
     queryKey: ['auth', 'me'],
     queryFn: async () => {
-      const { data, error, response } = await apiClient.GET('/api/v1/auth/me');
-      if (response.status === 401) return null;
-      if (error || !data) return null;
-      return data;
+      try {
+        const { data, error, response } = await apiClient.GET('/api/v1/auth/me');
+        if (response?.status === 401 || error || !data) return null;
+        return data;
+      } catch {
+        return null;
+      }
     },
     retry: false,
     staleTime: 60_000,
@@ -73,6 +76,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = useCallback(async () => {
     await apiClient.POST('/api/v1/auth/logout');
+    setForbiddenBanner(null);
     queryClient.setQueryData(['auth', 'me'], null);
     queryClient.clear();
   }, [queryClient]);

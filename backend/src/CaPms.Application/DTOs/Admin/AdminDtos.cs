@@ -47,11 +47,17 @@ public record CreateUserRequestDto
 
 public record UpdateUserRequestDto
 {
+    public string? Email { get; init; }
     public string? FullName { get; init; }
     public string? Designation { get; init; }
     public string? EmployeeCode { get; init; }
     public Guid? BranchId { get; init; }
     public bool? IsActive { get; init; }
+}
+
+public record ResetUserPasswordRequestDto
+{
+    public required string NewPassword { get; init; }
 }
 
 public record AssignRolesRequestDto

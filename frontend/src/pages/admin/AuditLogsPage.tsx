@@ -13,6 +13,15 @@ import { Input } from '@/components/ui/primitives';
 
 type AuditRow = components['schemas']['AuditLogDto'];
 
+function safeFormatJson(raw: string | null | undefined, emptyLabel: string): string {
+  if (!raw) return emptyLabel;
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
 export const AuditLogsPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [entityType, setEntityType] = useState('');
@@ -84,13 +93,13 @@ export const AuditLogsPage: React.FC = () => {
           <div>
             <h3 className="text-xs font-bold uppercase text-slate-500 mb-2">Before (Old Values)</h3>
             <pre className="max-h-60 overflow-auto rounded bg-slate-950 p-3 text-xs text-slate-200">
-              {expandedLog.oldValues ? JSON.stringify(JSON.parse(expandedLog.oldValues), null, 2) : '— (Create)'}
+              {safeFormatJson(expandedLog.oldValues, '— (Create)')}
             </pre>
           </div>
           <div>
             <h3 className="text-xs font-bold uppercase text-slate-500 mb-2">After (New Values)</h3>
             <pre className="max-h-60 overflow-auto rounded bg-slate-950 p-3 text-xs text-emerald-300">
-              {expandedLog.newValues ? JSON.stringify(JSON.parse(expandedLog.newValues), null, 2) : '—'}
+              {safeFormatJson(expandedLog.newValues, '—')}
             </pre>
           </div>
         </div>

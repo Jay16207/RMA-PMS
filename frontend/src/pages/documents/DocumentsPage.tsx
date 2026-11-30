@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2, Download, FileText, FolderOpen, History, Lock, Plus, UploadCloud,
 } from 'lucide-react';
-import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
+import { apiClient, apiJson, downloadFile } from '@/api/client';
+import { AlertBanner, Modal } from '@/components/ui/primitives';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -110,42 +111,33 @@ export const DocumentsPage: React.FC = () => {
 
   const foldersQuery = useQuery({
     queryKey: ['doc-folders', selectedFy],
-    queryFn: async () => {
-      const res = await apiFetch(`/api/v1/documents/folders?financialYear=${encodeURIComponent(selectedFy)}`);
-      if (!res.ok) throw new Error('Failed to load folders');
-      return (await res.json()) as DocFolder[];
-    },
+    queryFn: () =>
+      apiJson<DocFolder[]>(
+        `/api/v1/documents/folders?financialYear=${encodeURIComponent(selectedFy)}`,
+        {},
+        'Failed to load folders',
+      ),
   });
 
   const docsQuery = useQuery({
     queryKey: ['doc-items', selectedFolderId, selectedClass, selectedFy],
-    queryFn: async () => {
+    queryFn: () => {
       const p = new URLSearchParams({ financialYear: selectedFy });
       if (selectedFolderId) p.set('folderId', selectedFolderId);
       if (selectedClass) p.set('classification', selectedClass);
-      const res = await apiFetch(`/api/v1/documents?${p.toString()}`);
-      if (!res.ok) throw new Error('Failed to load documents');
-      return (await res.json()) as DocItem[];
+      return apiJson<DocItem[]>(`/api/v1/documents?${p.toString()}`, {}, 'Failed to load documents');
     },
   });
 
   const requestsQuery = useQuery({
     queryKey: ['doc-requests'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/documents/requests');
-      if (!res.ok) throw new Error('Failed to load requests');
-      return (await res.json()) as DocRequest[];
-    },
+    queryFn: () => apiJson<DocRequest[]>('/api/v1/documents/requests', {}, 'Failed to load requests'),
   });
 
   const versionsQuery = useQuery({
     queryKey: ['doc-versions', versionDoc?.id],
     enabled: !!versionDoc,
-    queryFn: async () => {
-      const res = await apiFetch(`/api/v1/documents/${versionDoc!.id}/versions`);
-      if (!res.ok) throw new Error('Failed to load versions');
-      return (await res.json()) as DocVersion[];
-    },
+    queryFn: () => apiJson<DocVersion[]>(`/api/v1/documents/${versionDoc!.id}/versions`, {}, 'Failed to load versions'),
   });
 
   const clientsQuery = useQuery({
@@ -157,7 +149,7 @@ export const DocumentsPage: React.FC = () => {
   });
 
   const uploadMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!upFile) throw new Error('Please choose a file to upload.');
       const form = new FormData();
       form.append('clientId', upClientId);
@@ -167,10 +159,7 @@ export const DocumentsPage: React.FC = () => {
       form.append('classification', upClass);
       form.append('isConfidential', String(upConf));
       form.append('file', upFile);
-
-      const res = await apiFetch('/api/v1/documents/upload', { method: 'POST', body: form });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null), 'Upload failed'));
-      return res.json();
+      return apiJson('/api/v1/documents/upload', { method: 'POST', body: form }, 'Upload failed');
     },
     onSuccess: () => {
       setBanner('Document stored securely in Vault with SHA-256 verification.');
@@ -185,15 +174,11 @@ export const DocumentsPage: React.FC = () => {
   });
 
   const createFolderMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiFetch('/api/v1/documents/folders', {
+    mutationFn: () =>
+      apiJson('/api/v1/documents/folders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clientId: flClientId, financialYear: selectedFy, name: flName }),
-      });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
-    },
+      }),
     onSuccess: () => {
       setBanner('Document folder created.');
       setFolderOpen(false);
@@ -204,14 +189,12 @@ export const DocumentsPage: React.FC = () => {
   });
 
   const uploadVersionMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!newVerDoc || !newVerFile) throw new Error('Choose a file for the new version.');
       const form = new FormData();
       if (newVerNote) form.append('changeNote', newVerNote);
       form.append('file', newVerFile);
-      const res = await apiFetch(`/api/v1/documents/${newVerDoc.id}/versions`, { method: 'POST', body: form });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
+      return apiJson<DocVersion>(`/api/v1/documents/${newVerDoc.id}/versions`, { method: 'POST', body: form });
     },
     onSuccess: (v) => {
       setBanner(`Uploaded version v${v.versionNo} cleanly.`);
@@ -225,15 +208,11 @@ export const DocumentsPage: React.FC = () => {
   });
 
   const requestMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiFetch('/api/v1/documents/requests', {
+    mutationFn: () =>
+      apiJson('/api/v1/documents/requests', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clientId: reqClientId, title: reqTitle, description: reqDesc }),
-      });
-      if (!res.ok) throw new Error('Failed to create request');
-      return res.json();
-    },
+      }, 'Failed to create request'),
     onSuccess: () => {
       setBanner('Client document request created.');
       setReqOpen(false);
@@ -244,27 +223,17 @@ export const DocumentsPage: React.FC = () => {
   });
 
   const markRequestReceived = async (id: string) => {
-    await apiFetch(`/api/v1/documents/requests/${id}`, {
+    await apiJson(`/api/v1/documents/requests/${id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'Received' }),
     });
     qc.invalidateQueries({ queryKey: ['doc-requests'] });
   };
 
-  const handleDownload = async (doc: DocItem) => {
-    const res = await apiFetch(`/api/v1/documents/${doc.id}/download`);
-    if (!res.ok) {
-      setErrorMsg('Download denied or file missing.');
-      return;
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = doc.originalFileName;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleDownload = (doc: DocItem) => {
+    downloadFile(`/api/v1/documents/${doc.id}/download`, doc.originalFileName).catch(() =>
+      setErrorMsg('Download denied or file missing.'),
+    );
   };
 
   return (
@@ -307,8 +276,8 @@ export const DocumentsPage: React.FC = () => {
         )}
       </div>
 
-      {banner && <div className="rounded-lg border border-emerald-200 bg-[#ecfdf5] px-4 py-2.5 text-xs font-medium text-[#065f46]">{banner}</div>}
-      {errorMsg && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">{errorMsg}</div>}
+      <AlertBanner variant="success" message={banner} onDismiss={() => setBanner(null)} />
+      <AlertBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
 
       <div className="flex items-center gap-1 rounded-xl border border-[#e7e5e4] bg-white p-2 w-fit">
         <button
@@ -510,145 +479,121 @@ export const DocumentsPage: React.FC = () => {
       )}
 
       {/* New Folder Modal */}
-      {folderOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Create Vault Folder</h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Client</label>
-              <select value={flClientId} onChange={(e) => setFlClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Folder Name (FY {selectedFy})</label>
-              <input value={flName} onChange={(e) => setFlName(e.target.value)} placeholder="e.g. Tax Audit 44AB Working Papers" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setFolderOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" disabled={!flName.trim() || createFolderMutation.isPending} onClick={() => createFolderMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">Create Folder</button>
-            </div>
-          </div>
+      <Modal open={folderOpen} onClose={() => setFolderOpen(false)} title="Create Vault Folder">
+        <div>
+          <label className="block font-medium text-[#57534e]">Client</label>
+          <select value={flClientId} onChange={(e) => setFlClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+            {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
         </div>
-      )}
+        <div>
+          <label className="block font-medium text-[#57534e]">Folder Name (FY {selectedFy})</label>
+          <input value={flName} onChange={(e) => setFlName(e.target.value)} placeholder="e.g. Tax Audit 44AB Working Papers" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setFolderOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" disabled={!flName.trim() || createFolderMutation.isPending} onClick={() => createFolderMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">Create Folder</button>
+        </div>
+      </Modal>
 
       {/* Upload New Version Modal */}
-      {newVerDoc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Upload Version v{newVerDoc.currentVersionNo + 1} — {newVerDoc.title}</h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Change Note</label>
-              <input value={newVerNote} onChange={(e) => setNewVerNote(e.target.value)} placeholder="Updated schedules after partner review" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Replacement File</label>
-              <input type="file" onChange={(e) => setNewVerFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setNewVerDoc(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" disabled={!newVerFile || uploadVersionMutation.isPending} onClick={() => uploadVersionMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">Upload Version</button>
-            </div>
-          </div>
+      <Modal
+        open={Boolean(newVerDoc)}
+        onClose={() => setNewVerDoc(null)}
+        title={`Upload Version v${(newVerDoc?.currentVersionNo ?? 0) + 1} — ${newVerDoc?.title ?? ''}`}
+      >
+        <div>
+          <label className="block font-medium text-[#57534e]">Change Note</label>
+          <input value={newVerNote} onChange={(e) => setNewVerNote(e.target.value)} placeholder="Updated schedules after partner review" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
         </div>
-      )}
+        <div>
+          <label className="block font-medium text-[#57534e]">Replacement File</label>
+          <input type="file" onChange={(e) => setNewVerFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setNewVerDoc(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" disabled={!newVerFile || uploadVersionMutation.isPending} onClick={() => uploadVersionMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">Upload Version</button>
+        </div>
+      </Modal>
 
       {/* Upload Modal */}
-      {uploadOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Upload Document to Vault</h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Client</label>
-              <select value={upClientId} onChange={(e) => setUpClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                {(clientsQuery.data ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Document Title</label>
-              <input value={upTitle} onChange={(e) => setUpTitle(e.target.value)} placeholder="e.g. Form 3CD Signed Draft" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-medium text-[#57534e]">Classification</label>
-                <select value={upClass} onChange={(e) => setUpClass(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                  {Object.entries(CLASSIFICATIONS).map(([k, v]) => (
-                    <option key={k} value={k}>{v.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex items-end pb-2">
-                <label className="inline-flex items-center gap-2 font-medium text-[#1c1917] cursor-pointer">
-                  <input type="checkbox" checked={upConf} onChange={(e) => setUpConf(e.target.checked)} className="accent-[#065f46]" />
-                  Confidential Access
-                </label>
-              </div>
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">File (PDF, Excel, Word, PNG/JPG — max 25 MB)</label>
-              <input type="file" onChange={(e) => setUpFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setUploadOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" disabled={!upFile || uploadMutation.isPending} onClick={() => uploadMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">
-                {uploadMutation.isPending ? 'Uploading...' : 'Upload Securely'}
-              </button>
-            </div>
-          </div>
+      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Document to Vault">
+        <div>
+          <label className="block font-medium text-[#57534e]">Client</label>
+          <select value={upClientId} onChange={(e) => setUpClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+            {(clientsQuery.data ?? []).map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
         </div>
-      )}
-
-      {/* Version History Drawer/Modal */}
-      {versionDoc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Version History — {versionDoc.title}</h2>
-              <button type="button" onClick={() => setVersionDoc(null)} className="text-[#78716c] hover:text-[#1c1917] cursor-pointer">Close</button>
-            </div>
-            <div className="divide-y divide-[#f5f5f4]">
-              {(versionsQuery.data ?? []).map((v) => (
-                <div key={v.id} className="py-2.5 flex items-center justify-between">
-                  <div>
-                    <div className="font-semibold text-[#065f46]">Version v{v.versionNo} — {v.originalFileName}</div>
-                    <div className="text-[11px] text-[#57534e]">{v.uploadedByName} • {formatDateIN(v.createdAt)} • {v.changeNote || 'No note'}</div>
-                    <div className="font-mono text-[10px] text-[#78716c]">SHA-256: {v.sha256Hash}</div>
-                  </div>
-                </div>
+        <div>
+          <label className="block font-medium text-[#57534e]">Document Title</label>
+          <input value={upTitle} onChange={(e) => setUpTitle(e.target.value)} placeholder="e.g. Form 3CD Signed Draft" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block font-medium text-[#57534e]">Classification</label>
+            <select value={upClass} onChange={(e) => setUpClass(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+              {Object.entries(CLASSIFICATIONS).map(([k, v]) => (
+                <option key={k} value={k}>{v.label}</option>
               ))}
-            </div>
+            </select>
+          </div>
+          <div className="flex items-end pb-2">
+            <label className="inline-flex items-center gap-2 font-medium text-[#1c1917] cursor-pointer">
+              <input type="checkbox" checked={upConf} onChange={(e) => setUpConf(e.target.checked)} className="accent-[#065f46]" />
+              Confidential Access
+            </label>
           </div>
         </div>
-      )}
+        <div>
+          <label className="block font-medium text-[#57534e]">File (PDF, Excel, Word, PNG/JPG — max 25 MB)</label>
+          <input type="file" onChange={(e) => setUpFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setUploadOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" disabled={!upFile || uploadMutation.isPending} onClick={() => uploadMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">
+            {uploadMutation.isPending ? 'Uploading...' : 'Upload Securely'}
+          </button>
+        </div>
+      </Modal>
+
+      {/* Version History Modal */}
+      <Modal open={Boolean(versionDoc)} onClose={() => setVersionDoc(null)} title={`Version History — ${versionDoc?.title ?? ''}`} maxWidthClass="max-w-lg">
+        <div className="divide-y divide-[#f5f5f4]">
+          {(versionsQuery.data ?? []).map((v) => (
+            <div key={v.id} className="py-2.5 flex items-center justify-between">
+              <div>
+                <div className="font-semibold text-[#065f46]">Version v{v.versionNo} — {v.originalFileName}</div>
+                <div className="text-[11px] text-[#57534e]">{v.uploadedByName} • {formatDateIN(v.createdAt)} • {v.changeNote || 'No note'}</div>
+                <div className="font-mono text-[10px] text-[#78716c]">SHA-256: {v.sha256Hash}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Modal>
 
       {/* Create Document Request Modal */}
-      {reqOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Request Pending Document from Client</h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Client</label>
-              <select value={reqClientId} onChange={(e) => setReqClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Document Needed</label>
-              <input value={reqTitle} onChange={(e) => setReqTitle(e.target.value)} placeholder="e.g. GSTR-2B Excel & Bank Statement" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Instructions / Notes</label>
-              <textarea value={reqDesc} onChange={(e) => setReqDesc(e.target.value)} rows={2} className="mt-1 w-full rounded-md border border-[#d6d3d1] p-2" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setReqOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" disabled={!reqTitle.trim()} onClick={() => requestMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Send Request</button>
-            </div>
-          </div>
+      <Modal open={reqOpen} onClose={() => setReqOpen(false)} title="Request Pending Document from Client">
+        <div>
+          <label className="block font-medium text-[#57534e]">Client</label>
+          <select value={reqClientId} onChange={(e) => setReqClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+            {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
         </div>
-      )}
+        <div>
+          <label className="block font-medium text-[#57534e]">Document Needed</label>
+          <input value={reqTitle} onChange={(e) => setReqTitle(e.target.value)} placeholder="e.g. GSTR-2B Excel & Bank Statement" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+        <div>
+          <label className="block font-medium text-[#57534e]">Instructions / Notes</label>
+          <textarea value={reqDesc} onChange={(e) => setReqDesc(e.target.value)} rows={2} className="mt-1 w-full rounded-md border border-[#d6d3d1] p-2" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setReqOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" disabled={!reqTitle.trim()} onClick={() => requestMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Send Request</button>
+        </div>
+      </Modal>
     </div>
   );
 };

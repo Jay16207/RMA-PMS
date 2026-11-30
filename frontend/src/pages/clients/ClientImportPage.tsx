@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Download, FileSpreadsheet, Upload } from 'lucide-react';
+import { apiFetch, extractProblemMessage, openApiPath } from '@/api/client';
 import type { components } from '@/api/schema';
 import { PageHeader } from '@/components/common/PageHeader';
 import { PermissionGate } from '@/components/common/PermissionGate';
@@ -23,14 +24,13 @@ export const ClientImportPage: React.FC = () => {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch('/api/v1/clients/import', {
+      const res = await apiFetch('/api/v1/clients/import', {
         method: 'POST',
-        credentials: 'include',
         body: formData,
       });
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        setErrorMsg(errBody.detail || `Import failed (${res.status})`);
+        const errBody = await res.json().catch(() => null);
+        setErrorMsg(extractProblemMessage(errBody, `Import failed (${res.status})`));
         return;
       }
       const json = (await res.json()) as ImportResult;
@@ -48,7 +48,7 @@ export const ClientImportPage: React.FC = () => {
         title="Bulk Client Excel Import"
         subtitle="Upload an .xlsx workbook (Columns: Name, ClientType, PAN, GSTIN, Email, City, State, StateCode)."
         actions={
-          <Button variant="outline" onClick={() => window.open('/api/v1/clients/export', '_blank', 'noopener')}>
+          <Button variant="outline" onClick={() => openApiPath('/api/v1/clients/export')}>
             <Download className="h-4 w-4" />
             Export Current Master (.xlsx)
           </Button>

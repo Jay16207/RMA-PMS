@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2 } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Link } from 'react-router-dom';
-import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
+import { apiClient, apiJson, extractProblemMessage } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 
@@ -15,10 +15,8 @@ export const FeeArrangementsPage: React.FC = () => {
 
   const { data } = useQuery({
     queryKey: ['billing-fees'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/billing/fees');
-      if (!res.ok) throw new Error('Failed to load fees');
-      return (await res.json()) as {
+    queryFn: () =>
+      apiJson<{
         id: string;
         engagementId: string;
         engagementName: string;
@@ -31,8 +29,7 @@ export const FeeArrangementsPage: React.FC = () => {
         retainerAmount?: number | string | null;
         effectiveFrom?: string | null;
         isApproved: boolean;
-      }[];
-    },
+      }[]>('/api/v1/billing/fees', {}, 'Failed to load fees'),
   });
 
   const approveMutation = useMutation({
@@ -114,10 +111,8 @@ export const FinanceDashboardPage: React.FC = () => {
   const { selectedFy } = useAuth();
   const { data } = useQuery({
     queryKey: ['finance-summary', selectedFy],
-    queryFn: async () => {
-      const res = await apiFetch(`/api/v1/billing/finance-summary?financialYear=${encodeURIComponent(selectedFy)}`);
-      if (!res.ok) throw new Error('Failed to load finance summary');
-      return (await res.json()) as {
+    queryFn: () =>
+      apiJson<{
         financialYear: string;
         billingRaisedTotal: number | string;
         revenueRecognizedTotal: number | string;
@@ -129,8 +124,7 @@ export const FinanceDashboardPage: React.FC = () => {
         creditNotesTotal: number | string;
         writeOffsTotal: number | string;
         monthlyTrend: { monthLabel: string; billingRaised: number | string; revenueRecognized: number | string; collectionsReceived: number | string }[];
-      };
-    },
+      }>(`/api/v1/billing/finance-summary?financialYear=${encodeURIComponent(selectedFy)}`, {}, 'Failed to load finance summary'),
   });
 
   const trend = (data?.monthlyTrend ?? []).map((m) => ({

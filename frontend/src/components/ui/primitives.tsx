@@ -76,3 +76,65 @@ export const Card: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({ className
 export const Skeleton: React.FC<{ className?: string }> = ({ className }) => (
   <div className={cn('animate-pulse rounded bg-[#e7e5e4]', className)} />
 );
+
+export const AlertBanner: React.FC<{
+  variant: 'success' | 'error' | 'info';
+  message: string | null;
+  onDismiss?: () => void;
+}> = ({ variant, message, onDismiss }) => {
+  if (!message) return null;
+  const styles = {
+    success: 'border-emerald-200 bg-[#ecfdf5] text-[#065f46]',
+    error: 'border-rose-200 bg-rose-50 text-rose-700',
+    info: 'border-amber-200 bg-amber-50 text-amber-800',
+  }[variant];
+  return (
+    <div role={variant === 'error' ? 'alert' : 'status'} className={cn('flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs font-medium', styles)}>
+      <span>{message}</span>
+      {onDismiss && (
+        <button type="button" onClick={onDismiss} className="ml-3 underline hover:no-underline cursor-pointer">
+          Dismiss
+        </button>
+      )}
+    </div>
+  );
+};
+
+export const Modal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: string;
+  maxWidthClass?: string;
+  children: React.ReactNode;
+}> = ({ open, onClose, title, subtitle, maxWidthClass = 'max-w-md', children }) => {
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 overflow-y-auto" onClick={onClose}>
+      <div
+        className={cn('w-full rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs', maxWidthClass)}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">{title}</h2>
+            {subtitle && <p className="mt-0.5 text-xs text-[#57534e]">{subtitle}</p>}
+          </div>
+          <button type="button" onClick={onClose} className="text-xs text-[#78716c] hover:text-[#1c1917] cursor-pointer">
+            Close
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+};

@@ -6,7 +6,7 @@ import {
   AlertCircle, Calendar as CalendarIcon, Columns, Download,
   Plus, Repeat, Table as TableIcon, Upload, Users, X,
 } from 'lucide-react';
-import { apiClient, extractProblemMessage } from '@/api/client';
+import { apiClient, apiFetch, extractProblemMessage, openApiPath } from '@/api/client';
 import type { components } from '@/api/schema';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatFinancialYear } from '@/lib/format';
@@ -206,7 +206,7 @@ export const TasksPage: React.FC = () => {
     if (!importFile) return;
     const form = new FormData();
     form.append('file', importFile);
-    const res = await fetch('/api/v1/tasks/import', { method: 'POST', credentials: 'include', body: form });
+    const res = await apiFetch('/api/v1/tasks/import', { method: 'POST', body: form });
     if (res.ok) {
       const json = (await res.json()) as components['schemas']['TaskImportResultDto'];
       setImportResult(json);
@@ -396,7 +396,7 @@ export const TasksPage: React.FC = () => {
           pageSize={25}
           onPageChange={setPage}
           isLoading={isLoading}
-          onExport={() => window.open('/api/v1/tasks/export', '_blank', 'noopener')}
+          onExport={() => openApiPath('/api/v1/tasks/export')}
           onRowClick={(row) => navigate(`/tasks/${row.id}`)}
         />
       )}
@@ -599,7 +599,7 @@ export const TasksPage: React.FC = () => {
               <input type="file" accept=".xlsx" onChange={(e) => setImportFile(e.target.files?.[0] ?? null)} className="text-xs" />
               <div className="flex gap-2">
                 <Button type="submit" size="sm" disabled={!importFile}>Upload &amp; Validate</Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => window.open('/api/v1/tasks/export', '_blank', 'noopener')}>
+                <Button type="button" variant="outline" size="sm" onClick={() => openApiPath('/api/v1/tasks/export')}>
                   <Download className="h-3.5 w-3.5" /> Export Excel
                 </Button>
               </div>

@@ -2,7 +2,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FileDown, FileSpreadsheet, Info } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { apiFetch } from '@/api/client';
+import { apiJson, downloadFile } from '@/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 
@@ -12,10 +12,8 @@ export const PartnerDashboardPage: React.FC = () => {
 
   const { data } = useQuery({
     queryKey: ['partner-dashboard', selectedFy],
-    queryFn: async () => {
-      const res = await apiFetch(`/api/v1/reports/partner-dashboard?financialYear=${encodeURIComponent(selectedFy)}`);
-      if (!res.ok) throw new Error('Failed to load Partner MIS');
-      return (await res.json()) as {
+    queryFn: () =>
+      apiJson<{
         financialYear: string;
         totalBillingRaised: number | string;
         totalRevenueRecognized: number | string;
@@ -44,20 +42,14 @@ export const PartnerDashboardPage: React.FC = () => {
           estimatedMarginAmount: number | string;
           estimatedMarginPercent: number | string;
         }[];
-      };
-    },
+      }>(`/api/v1/reports/partner-dashboard?financialYear=${encodeURIComponent(selectedFy)}`, {}, 'Failed to load Partner MIS'),
   });
 
-  const downloadMis = async (kind: 'pdf' | 'excel') => {
-    const res = await apiFetch(`/api/v1/reports/partner-dashboard/export-${kind}?financialYear=${encodeURIComponent(selectedFy)}`);
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = kind === 'pdf' ? `Partner-MIS-${selectedFy}.pdf` : `Partner-MIS-${selectedFy}.xlsx`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const downloadMis = (kind: 'pdf' | 'excel') => {
+    downloadFile(
+      `/api/v1/reports/partner-dashboard/export-${kind}?financialYear=${encodeURIComponent(selectedFy)}`,
+      kind === 'pdf' ? `Partner-MIS-${selectedFy}.pdf` : `Partner-MIS-${selectedFy}.xlsx`,
+    ).catch(() => undefined);
   };
 
   const chartData = (data?.monthlyBillingTrends ?? []).map((m) => ({
@@ -213,10 +205,8 @@ export const PartnerDashboardPage: React.FC = () => {
 export const ManagerDashboardPage: React.FC = () => {
   const { data } = useQuery({
     queryKey: ['manager-dashboard'],
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/reports/manager-dashboard');
-      if (!res.ok) throw new Error('Failed to load Manager dashboard');
-      return (await res.json()) as {
+    queryFn: () =>
+      apiJson<{
         totalTeamTasks: number;
         overdueTasks: number;
         pendingReviews: number;
@@ -224,8 +214,7 @@ export const ManagerDashboardPage: React.FC = () => {
         awaitingClientFollowUps: number;
         teamHoursLoggedThisMonth: number | string;
         upcomingDeadlines: { id: string; title: string; clientName: string; dueDate?: string | null; status: string; assigneeName?: string | null }[];
-      };
-    },
+      }>('/api/v1/reports/manager-dashboard', {}, 'Failed to load Manager dashboard'),
   });
 
   return (

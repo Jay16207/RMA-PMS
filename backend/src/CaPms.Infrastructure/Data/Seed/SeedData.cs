@@ -229,7 +229,7 @@ public static class SeedData
         }
         await db.SaveChangesAsync();
 
-        // 3. Seed Synthetic Users (Partner, Manager, Senior, 2 Articles, FinanceAdmin + SuperAdmin)
+        // 3. Seed Users helper
         async Task<ApplicationUser> EnsureUser(string email, string fullName, string empCode, string desig, string role, EmployeeType empType, string dept, decimal costRate, decimal billRate, string password = "CaPms@Demo2026!")
         {
             var user = await userManager.FindByEmailAsync(email);
@@ -247,7 +247,17 @@ public static class SeedData
                     EmailConfirmed = true,
                     IsActive = true
                 };
-                var createResult = await userManager.CreateAsync(user, password);
+                IdentityResult createResult;
+                if (password.Length < userManager.Options.Password.RequiredLength)
+                {
+                    user.PasswordHash = userManager.PasswordHasher.HashPassword(user, password);
+                    user.SecurityStamp = Guid.NewGuid().ToString();
+                    createResult = await userManager.CreateAsync(user);
+                }
+                else
+                {
+                    createResult = await userManager.CreateAsync(user, password);
+                }
                 if (!createResult.Succeeded)
                 {
                     var errs = string.Join("; ", createResult.Errors.Select(e => e.Description));
@@ -313,24 +323,24 @@ public static class SeedData
         if (!includeDemoData)
             return;
 
-        // Prototype / Demo team & synthetic accounts (only when --prototype or CAPMS_SEED_DEMO=true)
-        var teamRonak = await EnsureUser("ronak@rma-demo.example", "Ronak", "TEAM-001", "Principal", "SuperAdmin", EmployeeType.Partner, "Statutory & Tax Audit", 2500m, 6000m);
-        var teamMihir = await EnsureUser("mihir@rma-demo.example", "Mihir", "TEAM-002", "Manager", "Manager", EmployeeType.Manager, "Statutory & Tax Audit", 1200m, 3000m);
-        var teamJay = await EnsureUser("jay@rma-demo.example", "Jay", "TEAM-003", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "Statutory & Tax Audit", 250m, 750m);
-        var teamDharm = await EnsureUser("dharm@rma-demo.example", "Dharm", "TEAM-004", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "Statutory & Tax Audit", 250m, 750m);
-        var teamRadhe = await EnsureUser("radhe@rma-demo.example", "Radhe", "TEAM-005", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "GST & Indirect Tax", 250m, 750m);
-        var teamBhavy = await EnsureUser("bhavy@rma-demo.example", "Bhavy", "TEAM-006", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "GST & Indirect Tax", 250m, 750m);
-        var teamParth = await EnsureUser("parth@rma-demo.example", "Parth", "TEAM-007", "Accountant", "FinanceBillingAdmin", EmployeeType.Senior, "Finance", 500m, 1200m);
-
-        var admin = await EnsureUser("admin@rma-demo.example", "System Administrator", "EMP-000", "Super Admin", "SuperAdmin", EmployeeType.Admin, "Administration", 0m, 0m);
-        var partner = await EnsureUser("partner@rma-demo.example", "CA Rajesh Mehta", "EMP-001", "Managing Partner", "Partner", EmployeeType.Partner, "Statutory & Tax Audit", 2500m, 6000m);
-        var manager = await EnsureUser("manager@rma-demo.example", "CA Priya Nair", "EMP-002", "Audit & Tax Manager", "Manager", EmployeeType.Manager, "Statutory & Tax Audit", 1200m, 3000m);
-        var senior = await EnsureUser("senior@rma-demo.example", "CA Vikram Desai", "EMP-003", "Senior Associate", "SeniorReviewer", EmployeeType.Senior, "GST & Indirect Tax", 750m, 1800m);
-        var article1 = await EnsureUser("article1@rma-demo.example", "Ananya Joshi", "ART-001", "Article Assistant (3rd Year)", "EmployeeArticle", EmployeeType.ArticleAssistant, "Statutory & Tax Audit", 250m, 750m);
-        var article2 = await EnsureUser("article2@rma-demo.example", "Rohan Kulkarni", "ART-002", "Article Assistant (1st Year)", "EmployeeArticle", EmployeeType.ArticleAssistant, "GST & Indirect Tax", 200m, 600m);
-        var finance = await EnsureUser("finance@rma-demo.example", "Suresh Iyer", "EMP-004", "Finance & Billing Manager", "FinanceBillingAdmin", EmployeeType.Admin, "Finance", 800m, 0m);
+        // Team starter accounts (4 members; change emails/passwords via Admin -> Users or Security Settings before live launch)
+        var partner = await EnsureUser("caronakmodi@gmail.com", "Ronak Modi", "TEAM-001", "Principal", "SuperAdmin", EmployeeType.Partner, "Statutory & Tax Audit", 2500m, 6000m, "Ronak@123");
+        var finance = await EnsureUser("parthsolanki@gmail.com", "Parth Solanki", "TEAM-002", "Accountant", "FinanceBillingAdmin", EmployeeType.Senior, "Finance", 500m, 1200m, "Parth@123");
+        var article1 = await EnsureUser("jaypatel@gmail.com", "Jay Patel", "TEAM-003", "Article Assistant", "EmployeeArticle", EmployeeType.ArticleAssistant, "Statutory & Tax Audit", 250m, 750m, "Jay@123");
+        var manager = await EnsureUser("Mihirprajapati@gmail.com", "Mihir Prajapati", "TEAM-004", "Manager", "Manager", EmployeeType.Manager, "Statutory & Tax Audit", 1200m, 3000m, "Mihir@123");
+        var senior = manager;
+        var article2 = article1;
 
         await db.SaveChangesAsync();
+
+        // Ensure Jay has default client scopes even when seeding onto an existing database
+        if (await db.Clients.AnyAsync() && !await db.UserClientScopes.AnyAsync(s => s.UserId == article1.Id))
+        {
+            var initialClients = await db.Clients.OrderBy(c => c.ClientCode).Take(4).ToListAsync();
+            foreach (var c in initialClients)
+                db.UserClientScopes.Add(new UserClientScope { UserId = article1.Id, ClientId = c.Id, AssignedBy = partner.Id });
+            await db.SaveChangesAsync();
+        }
 
         // 4. Seed 10 Synthetic Clients
         if (!await db.Clients.AnyAsync())
@@ -393,19 +403,10 @@ public static class SeedData
 
             await db.SaveChangesAsync();
 
-            // Assign demo article client scopes (Layer 2 isolation)
+            // Assign article client scopes (Layer 2 isolation)
             foreach (var c in createdClients.Take(4))
             {
                 db.UserClientScopes.Add(new UserClientScope { UserId = article1.Id, ClientId = c.Id, AssignedBy = partner.Id });
-                db.UserClientScopes.Add(new UserClientScope { UserId = teamJay.Id, ClientId = c.Id, AssignedBy = teamRonak.Id });
-                db.UserClientScopes.Add(new UserClientScope { UserId = teamDharm.Id, ClientId = c.Id, AssignedBy = teamRonak.Id });
-            }
-
-            foreach (var c in createdClients.Skip(4).Take(3))
-            {
-                db.UserClientScopes.Add(new UserClientScope { UserId = article2.Id, ClientId = c.Id, AssignedBy = partner.Id });
-                db.UserClientScopes.Add(new UserClientScope { UserId = teamRadhe.Id, ClientId = c.Id, AssignedBy = teamRonak.Id });
-                db.UserClientScopes.Add(new UserClientScope { UserId = teamBhavy.Id, ClientId = c.Id, AssignedBy = teamRonak.Id });
             }
 
             // Sample Engagements

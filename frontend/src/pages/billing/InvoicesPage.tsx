@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, CheckCircle2, FileDown, FilePlus2, Plus, ReceiptText, Send, ShieldAlert, Trash2 } from 'lucide-react';
-import { apiClient, apiFetch, extractProblemMessage } from '@/api/client';
+import { apiClient, apiJson, downloadFile } from '@/api/client';
+import { AlertBanner, Modal } from '@/components/ui/primitives';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN, formatINR } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -99,20 +100,14 @@ export const InvoicesPage: React.FC = () => {
       const p = new URLSearchParams();
       if (selectedFy) p.set('financialYear', selectedFy);
       if (statusFilter) p.set('status', statusFilter);
-      const res = await apiFetch(`/api/v1/billing/invoices?${p.toString()}`);
-      if (!res.ok) throw new Error('Failed to load invoices');
-      return (await res.json()) as InvoiceListItem[];
+      return apiJson<InvoiceListItem[]>(`/api/v1/billing/invoices?${p.toString()}`, {}, 'Failed to load invoices');
     },
   });
 
   const notesQuery = useQuery({
     queryKey: ['billing-credit-notes'],
     enabled: hasPermission('CreditNotes', 'View'),
-    queryFn: async () => {
-      const res = await apiFetch('/api/v1/billing/credit-notes');
-      if (!res.ok) throw new Error('Failed to load credit/debit notes');
-      return (await res.json()) as CreditDebitNoteItem[];
-    },
+    queryFn: () => apiJson<CreditDebitNoteItem[]>('/api/v1/billing/credit-notes', {}, 'Failed to load credit/debit notes'),
   });
 
   const clientsQuery = useQuery({
@@ -140,10 +135,9 @@ export const InvoicesPage: React.FC = () => {
   }, [lines, posState]);
 
   const createMutation = useMutation({
-    mutationFn: async (submitForApproval: boolean) => {
-      const res = await apiFetch('/api/v1/billing/invoices', {
+    mutationFn: (submitForApproval: boolean) =>
+      apiJson<InvoiceListItem>('/api/v1/billing/invoices', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId,
           placeOfSupplyStateCode: posState,
@@ -153,10 +147,7 @@ export const InvoicesPage: React.FC = () => {
           submitForApproval,
           lineItems: lines,
         }),
-      });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
-    },
+      }),
     onSuccess: (created) => {
       setBanner(`GST Invoice ${created.invoiceNumber} created (${created.status}).`);
       setErrorMsg(null);
@@ -167,11 +158,8 @@ export const InvoicesPage: React.FC = () => {
   });
 
   const actionMutation = useMutation({
-    mutationFn: async ({ id, action }: { id: string; action: 'submit' | 'approve' }) => {
-      const res = await apiFetch(`/api/v1/billing/invoices/${id}/${action}`, { method: 'POST' });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
-    },
+    mutationFn: ({ id, action }: { id: string; action: 'submit' | 'approve' }) =>
+      apiJson<InvoiceListItem>(`/api/v1/billing/invoices/${id}/${action}`, { method: 'POST' }),
     onSuccess: (inv) => {
       setBanner(`Invoice ${inv.invoiceNumber} updated to ${inv.status}.`);
       setErrorMsg(null);
@@ -181,15 +169,12 @@ export const InvoicesPage: React.FC = () => {
   });
 
   const writeOffCancelMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!reasonModal) throw new Error('No invoice selected');
-      const res = await apiFetch(`/api/v1/billing/invoices/${reasonModal.inv.id}/${reasonModal.mode}`, {
+      return apiJson<InvoiceListItem>(`/api/v1/billing/invoices/${reasonModal.inv.id}/${reasonModal.mode}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: actionReason }),
       });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
     },
     onSuccess: (inv) => {
       setBanner(`Invoice ${inv.invoiceNumber} updated to ${inv.status}.`);
@@ -202,15 +187,12 @@ export const InvoicesPage: React.FC = () => {
   });
 
   const cnMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!cnInvoice) throw new Error('No invoice selected');
-      const res = await apiFetch('/api/v1/billing/credit-notes', {
+      return apiJson<CreditDebitNoteItem>('/api/v1/billing/credit-notes', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ noteType: cnType, invoiceId: cnInvoice.id, reason: cnReason, taxableAmount: Number(cnTaxable), gstRatePercent: 18 }),
       });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
     },
     onSuccess: (cnObj) => {
       setBanner(`${cnObj.noteType} ${cnObj.noteNumber} raised for maker-checker approval.`);
@@ -223,11 +205,7 @@ export const InvoicesPage: React.FC = () => {
   });
 
   const approveCnMutation = useMutation({
-    mutationFn: async (noteId: string) => {
-      const res = await apiFetch(`/api/v1/billing/credit-notes/${noteId}/approve`, { method: 'POST' });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null)));
-      return res.json();
-    },
+    mutationFn: (noteId: string) => apiJson<CreditDebitNoteItem>(`/api/v1/billing/credit-notes/${noteId}/approve`, { method: 'POST' }),
     onSuccess: (cnObj) => {
       setBanner(`${cnObj.noteNumber} approved & ledger adjusted.`);
       setErrorMsg(null);
@@ -237,16 +215,14 @@ export const InvoicesPage: React.FC = () => {
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
-  const downloadPdf = async (inv: InvoiceListItem) => {
-    const res = await apiFetch(`/api/v1/billing/invoices/${inv.id}/pdf`);
-    if (!res.ok) return setErrorMsg('PDF generation denied or failed.');
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${inv.invoiceNumber.replace(/\//g, '-')}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const downloadPdf = (inv: InvoiceListItem) => {
+    downloadFile(`/api/v1/billing/invoices/${inv.id}/pdf`, `${inv.invoiceNumber.replace(/\//g, '-')}.pdf`).catch(() =>
+      setErrorMsg('PDF generation denied or failed.'),
+    );
+  };
+
+  const updateLine = (idx: number, patch: Partial<LineInput>) => {
+    setLines((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   };
 
   return (
@@ -274,8 +250,8 @@ export const InvoicesPage: React.FC = () => {
         )}
       </div>
 
-      {banner && <div className="rounded-lg border border-emerald-200 bg-[#ecfdf5] px-4 py-2.5 text-xs font-medium text-[#065f46]">{banner}</div>}
-      {errorMsg && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">{errorMsg}</div>}
+      <AlertBanner variant="success" message={banner} onDismiss={() => setBanner(null)} />
+      <AlertBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1.5 rounded-xl border border-[#e7e5e4] bg-white p-1.5">
@@ -474,124 +450,111 @@ export const InvoicesPage: React.FC = () => {
       )}
 
       {/* Invoice Builder Modal */}
-      {builderOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-4 text-xs">
-            <h2 className="font-serif text-xl font-semibold text-[#1c1917]">New GST Invoice Builder</h2>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block font-medium text-[#57534e]">Client</label>
-                <select value={clientId} onChange={(e) => setClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                  {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Place of Supply (State Code)</label>
-                <input value={posState} onChange={(e) => setPosState(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
-              </div>
-              <div>
-                <label className="block font-medium text-[#57534e]">Due Date</label>
-                <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-[#1c1917]">Line Items</span>
-                <button
-                  type="button"
-                  onClick={() => setLines([...lines, { description: 'Advisory Fee', hsnSacCode: '998231', quantity: 1, unitPrice: 5000, discountAmount: 0, gstRatePercent: 18 }])}
-                  className="inline-flex items-center gap-1 text-[#065f46] font-semibold cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Add Row
-                </button>
-              </div>
-              {lines.map((l, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-center rounded-lg border border-[#e7e5e4] bg-[#faf8f5] p-2">
-                  <input value={l.description} onChange={(e) => { const n = [...lines]; n[idx].description = e.target.value; setLines(n); }} className="col-span-5 h-8 rounded border border-[#d6d3d1] bg-white px-2" />
-                  <input value={l.hsnSacCode} onChange={(e) => { const n = [...lines]; n[idx].hsnSacCode = e.target.value; setLines(n); }} className="col-span-2 h-8 rounded border border-[#d6d3d1] bg-white px-2 font-mono" placeholder="SAC" />
-                  <input type="number" value={l.unitPrice} onChange={(e) => { const n = [...lines]; n[idx].unitPrice = Number(e.target.value); setLines(n); }} className="col-span-2 h-8 rounded border border-[#d6d3d1] bg-white px-2 font-mono text-right" />
-                  <input type="number" value={l.gstRatePercent} onChange={(e) => { const n = [...lines]; n[idx].gstRatePercent = Number(e.target.value); setLines(n); }} className="col-span-2 h-8 rounded border border-[#d6d3d1] bg-white px-2 font-mono text-right" />
-                  <button type="button" onClick={() => lines.length > 1 && setLines(lines.filter((_, i) => i !== idx))} className="col-span-1 flex justify-center text-[#78716c] hover:text-red-600 cursor-pointer">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <div className="rounded-lg border border-[#e7e5e4] bg-[#faf8f5] p-3 flex flex-wrap justify-between gap-4">
-              <div>
-                <div className="font-semibold text-[#065f46]">
-                  {preview.inter ? 'Inter-State Supply (IGST)' : 'Intra-State Gujarat (CGST + SGST)'}
-                </div>
-                <div className="text-[11px] text-[#57534e]">Firm State Code: 24 vs Client POS: {posState}</div>
-              </div>
-              <div className="text-right font-mono space-y-0.5">
-                <div>Taxable: {formatINR(preview.taxable)}</div>
-                {preview.inter ? <div>IGST: {formatINR(preview.igst)}</div> : <div>CGST: {formatINR(preview.cgst)} | SGST: {formatINR(preview.sgst)}</div>}
-                <div className="text-sm font-bold text-[#065f46]">Grand Total: {formatINR(preview.total)}</div>
-              </div>
-            </div>
-
-            <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Invoice notes / bank instructions..." className="h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setBuilderOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" onClick={() => createMutation.mutate(false)} className="rounded-lg border border-[#065f46] px-3.5 py-1.5 font-semibold text-[#065f46] cursor-pointer">Save Draft</button>
-              <button type="button" onClick={() => createMutation.mutate(true)} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Submit for Partner Approval</button>
-            </div>
+      <Modal open={builderOpen} onClose={() => setBuilderOpen(false)} title="New GST Invoice Builder" maxWidthClass="max-w-2xl">
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <label className="block font-medium text-[#57534e]">Client</label>
+            <select value={clientId} onChange={(e) => setClientId(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+              {(clientsQuery.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Place of Supply (State Code)</label>
+            <input value={posState} onChange={(e) => setPosState(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
+          </div>
+          <div>
+            <label className="block font-medium text-[#57534e]">Due Date</label>
+            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
           </div>
         </div>
-      )}
 
-      {/* Credit / Debit Note Modal */}
-      {cnInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">Raise Adjustment Note — {cnInvoice.invoiceNumber}</h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Note Type</label>
-              <select value={cnType} onChange={(e) => setCnType(e.target.value as 'CreditNote' | 'DebitNote')} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
-                <option value="CreditNote">Credit Note (Reduce Receivable)</option>
-                <option value="DebitNote">Debit Note (Additional Fee)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Taxable Amount (INR ₹)</label>
-              <input type="number" value={cnTaxable} onChange={(e) => setCnTaxable(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
-            </div>
-            <div>
-              <label className="block font-medium text-[#57534e]">Reason *</label>
-              <input value={cnReason} onChange={(e) => setCnReason(e.target.value)} placeholder="Scope reduction / additional filing fee" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setCnInvoice(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
-              <button type="button" disabled={!cnReason.trim()} onClick={() => cnMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Raise Note</button>
-            </div>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-[#1c1917]">Line Items</span>
+            <button
+              type="button"
+              onClick={() => setLines([...lines, { description: 'Advisory Fee', hsnSacCode: '998231', quantity: 1, unitPrice: 5000, discountAmount: 0, gstRatePercent: 18 }])}
+              className="inline-flex items-center gap-1 text-[#065f46] font-semibold cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Row
+            </button>
           </div>
-        </div>
-      )}
-
-      {/* Write-Off / Cancel Modal */}
-      {reasonModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#e7e5e4] bg-white p-5 shadow-xl space-y-3 text-xs">
-            <h2 className="font-serif text-lg font-semibold text-[#1c1917]">
-              {reasonModal.mode === 'write-off' ? 'Write Off Invoice' : 'Cancel Invoice'} — {reasonModal.inv.invoiceNumber}
-            </h2>
-            <div>
-              <label className="block font-medium text-[#57534e]">Authorized Reason *</label>
-              <input value={actionReason} onChange={(e) => setActionReason(e.target.value)} placeholder="Partner-approved bad debt write-off / billing error" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setReasonModal(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Close</button>
-              <button type="button" disabled={!actionReason.trim()} onClick={() => writeOffCancelMutation.mutate()} className="rounded-lg bg-rose-700 px-4 py-1.5 font-semibold text-white cursor-pointer">
-                Confirm
+          {lines.map((l, idx) => (
+            <div key={idx} className="grid grid-cols-12 gap-2 items-center rounded-lg border border-[#e7e5e4] bg-[#faf8f5] p-2">
+              <input value={l.description} onChange={(e) => updateLine(idx, { description: e.target.value })} className="col-span-5 h-8 rounded border border-[#d6d3d1] bg-white px-2" />
+              <input value={l.hsnSacCode} onChange={(e) => updateLine(idx, { hsnSacCode: e.target.value })} className="col-span-2 h-8 rounded border border-[#d6d3d1] bg-white px-2 font-mono" placeholder="SAC" />
+              <input type="number" value={l.unitPrice} onChange={(e) => updateLine(idx, { unitPrice: Number(e.target.value) })} className="col-span-2 h-8 rounded border border-[#d6d3d1] bg-white px-2 font-mono text-right" />
+              <input type="number" value={l.gstRatePercent} onChange={(e) => updateLine(idx, { gstRatePercent: Number(e.target.value) })} className="col-span-2 h-8 rounded border border-[#d6d3d1] bg-white px-2 font-mono text-right" />
+              <button type="button" onClick={() => lines.length > 1 && setLines(lines.filter((_, i) => i !== idx))} className="col-span-1 flex justify-center text-[#78716c] hover:text-red-600 cursor-pointer">
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
+          ))}
+        </div>
+
+        <div className="rounded-lg border border-[#e7e5e4] bg-[#faf8f5] p-3 flex flex-wrap justify-between gap-4">
+          <div>
+            <div className="font-semibold text-[#065f46]">
+              {preview.inter ? 'Inter-State Supply (IGST)' : 'Intra-State Gujarat (CGST + SGST)'}
+            </div>
+            <div className="text-[11px] text-[#57534e]">Firm State Code: 24 vs Client POS: {posState}</div>
+          </div>
+          <div className="text-right font-mono space-y-0.5">
+            <div>Taxable: {formatINR(preview.taxable)}</div>
+            {preview.inter ? <div>IGST: {formatINR(preview.igst)}</div> : <div>CGST: {formatINR(preview.cgst)} | SGST: {formatINR(preview.sgst)}</div>}
+            <div className="text-sm font-bold text-[#065f46]">Grand Total: {formatINR(preview.total)}</div>
           </div>
         </div>
-      )}
+
+        <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Invoice notes / bank instructions..." className="h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => setBuilderOpen(false)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" onClick={() => createMutation.mutate(false)} className="rounded-lg border border-[#065f46] px-3.5 py-1.5 font-semibold text-[#065f46] cursor-pointer">Save Draft</button>
+          <button type="button" onClick={() => createMutation.mutate(true)} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Submit for Partner Approval</button>
+        </div>
+      </Modal>
+
+      {/* Credit / Debit Note Modal */}
+      <Modal open={Boolean(cnInvoice)} onClose={() => setCnInvoice(null)} title={`Raise Adjustment Note — ${cnInvoice?.invoiceNumber ?? ''}`}>
+        <div>
+          <label className="block font-medium text-[#57534e]">Note Type</label>
+          <select value={cnType} onChange={(e) => setCnType(e.target.value as 'CreditNote' | 'DebitNote')} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2">
+            <option value="CreditNote">Credit Note (Reduce Receivable)</option>
+            <option value="DebitNote">Debit Note (Additional Fee)</option>
+          </select>
+        </div>
+        <div>
+          <label className="block font-medium text-[#57534e]">Taxable Amount (INR ₹)</label>
+          <input type="number" value={cnTaxable} onChange={(e) => setCnTaxable(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5 font-mono" />
+        </div>
+        <div>
+          <label className="block font-medium text-[#57534e]">Reason *</label>
+          <input value={cnReason} onChange={(e) => setCnReason(e.target.value)} placeholder="Scope reduction / additional filing fee" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setCnInvoice(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Cancel</button>
+          <button type="button" disabled={!cnReason.trim()} onClick={() => cnMutation.mutate()} className="rounded-lg bg-[#065f46] px-4 py-1.5 font-semibold text-white cursor-pointer">Raise Note</button>
+        </div>
+      </Modal>
+
+      {/* Write-Off / Cancel Modal */}
+      <Modal
+        open={Boolean(reasonModal)}
+        onClose={() => setReasonModal(null)}
+        title={`${reasonModal?.mode === 'write-off' ? 'Write Off Invoice' : 'Cancel Invoice'} — ${reasonModal?.inv.invoiceNumber ?? ''}`}
+      >
+        <div>
+          <label className="block font-medium text-[#57534e]">Authorized Reason *</label>
+          <input value={actionReason} onChange={(e) => setActionReason(e.target.value)} placeholder="Partner-approved bad debt write-off / billing error" className="mt-1 h-9 w-full rounded-md border border-[#d6d3d1] px-2.5" />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setReasonModal(null)} className="rounded-lg border border-[#d6d3d1] px-3 py-1.5 font-medium cursor-pointer">Close</button>
+          <button type="button" disabled={!actionReason.trim()} onClick={() => writeOffCancelMutation.mutate()} className="rounded-lg bg-rose-700 px-4 py-1.5 font-semibold text-white cursor-pointer">
+            Confirm
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 };

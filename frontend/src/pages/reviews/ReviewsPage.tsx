@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, RotateCcw, ShieldCheck, XCircle } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { apiFetch, extractProblemMessage } from '@/api/client';
+import { apiJson } from '@/api/client';
+import { AlertBanner } from '@/components/ui/primitives';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDateIN } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -48,24 +49,19 @@ export const ReviewsPage: React.FC = () => {
 
   const reviewsQuery = useQuery({
     queryKey: ['reviews', statusFilter],
-    queryFn: async () => {
+    queryFn: () => {
       const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
-      const res = await apiFetch(`/api/v1/reviews${qs}`);
-      if (!res.ok) throw new Error('Failed to load review queue');
-      return (await res.json()) as ReviewCycle[];
+      return apiJson<ReviewCycle[]>(`/api/v1/reviews${qs}`, {}, 'Failed to load review queue');
     },
   });
 
   const decideMutation = useMutation({
-    mutationFn: async ({ id, decision }: { id: string; decision: 'Approved' | 'ReworkRequested' | 'Rejected' }) => {
-      const res = await apiFetch(`/api/v1/reviews/${id}/decide`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, remarks }),
-      });
-      if (!res.ok) throw new Error(extractProblemMessage(await res.json().catch(() => null), 'Decision failed'));
-      return res.json();
-    },
+    mutationFn: ({ id, decision }: { id: string; decision: 'Approved' | 'ReworkRequested' | 'Rejected' }) =>
+      apiJson<ReviewCycle>(
+        `/api/v1/reviews/${id}/decide`,
+        { method: 'POST', body: JSON.stringify({ decision, remarks }) },
+        'Decision failed',
+      ),
     onSuccess: (_, vars) => {
       setBanner(`Review decision "${vars.decision}" recorded with audit trail.`);
       setErrorMsg(null);
@@ -107,8 +103,8 @@ export const ReviewsPage: React.FC = () => {
         </div>
       </div>
 
-      {banner && <div className="rounded-lg border border-emerald-200 bg-[#ecfdf5] px-4 py-2.5 text-xs font-medium text-[#065f46]">{banner}</div>}
-      {errorMsg && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">{errorMsg}</div>}
+      <AlertBanner variant="success" message={banner} onDismiss={() => setBanner(null)} />
+      <AlertBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Queue List */}

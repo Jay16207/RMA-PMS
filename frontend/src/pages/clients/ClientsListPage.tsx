@@ -6,7 +6,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Plus, Upload, X } from 'lucide-react';
-import { apiClient, extractProblemMessage } from '@/api/client';
+import { apiClient, extractProblemMessage, openApiPath } from '@/api/client';
 import type { components } from '@/api/schema';
 import { formatDateIN, isValidGstin, isValidPan } from '@/lib/format';
 import { DataTable } from '@/components/common/DataTable';
@@ -111,7 +111,7 @@ export const ClientsListPage: React.FC = () => {
   });
 
   const handleExport = () => {
-    window.open('/api/v1/clients/export', '_blank', 'noopener');
+    openApiPath('/api/v1/clients/export');
   };
 
   const columns: ColumnDef<ClientRow, unknown>[] = [
