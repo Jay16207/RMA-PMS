@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CaPms.Api/CaPms.Api.csproj" />
+    <Project Path="src/CaPms.Application/CaPms.Application.csproj" />
+    <Project Path="src/CaPms.Domain/CaPms.Domain.csproj" />
+    <Project Path="src/CaPms.Infrastructure/CaPms.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CaPms.IntegrationTests/CaPms.IntegrationTests.csproj" />
+    <Project Path="tests/CaPms.UnitTests/CaPms.UnitTests.csproj" />
+  </Folder>
+</Solution>

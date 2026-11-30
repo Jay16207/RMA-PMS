@@ -1,0 +1,18 @@
+[Unit]
+Description=CA-PMS ASP.NET Core (.NET 10) Backend Service
+After=network.target postgresql.service
+
+[Service]
+WorkingDirectory=/opt/capms
+ExecStart=/usr/bin/dotnet /opt/capms/CaPms.Api.dll --urls http://127.0.0.1:5000
+Restart=always
+RestartSec=10
+SyslogIdentifier=capms-api
+User=capms
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=Vault__RootPath=/var/lib/capms/vault
+# Inject ConnectionStrings__DefaultConnection via /etc/capms/capms.env (chmod 600)
+EnvironmentFile=/etc/capms/capms.env
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,25 @@
+# .NET / C#
+bin/
+obj/
+*.user
+*.suo
+*.db
+*.db-shm
+*.db-wal
+backend/data/
+backend/wwwroot/
+TestResults/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# OS / Editor / Local Shortcuts
+.DS_Store
+Thumbs.db
+*.lnk
+.vscode/
+.vs/
+-Force/
